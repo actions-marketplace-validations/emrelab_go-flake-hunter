@@ -24,7 +24,9 @@ func TestConverterRecoversFromRealTextBusy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer writer.Close()
+	// The real close is checked in the callback below; this is only the leak
+	// guard for the case where the first exec never reaches it.
+	defer func() { _ = writer.Close() }()
 	calls := 0
 	err = retryConverter(context.Background(), func() error {
 		calls++
