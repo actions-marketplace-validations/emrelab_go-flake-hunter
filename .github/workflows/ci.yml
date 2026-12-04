@@ -255,7 +255,12 @@ jobs:
           rc=0
           # The expanded suite exceeds the former 600-run ceiling. Use the
           # normal 1000-run budget and require completion, with 15m wall time.
-          ./go-flake-hunter hunt ./... --capsule-dir "$RUNNER_TEMP/capsules" --fail-on-flake --short --budget 1000 --timeout 15m || rc=$?
+          # --run-timeout: one compiled run of internal/gotest can spend most of
+          # the 2m default linking a fresh test binary while 19 packages share a
+          # 2-core runner (measured: 584 runs at ~0.6s each, then one run past
+          # the ceiling, exit 7). The ceiling stays a ceiling — a run that hangs
+          # still fails the hunt.
+          ./go-flake-hunter hunt ./... --capsule-dir "$RUNNER_TEMP/capsules" --fail-on-flake --short --budget 1000 --timeout 15m --run-timeout 4m || rc=$?
           shopt -s nullglob
           capsules=("$RUNNER_TEMP"/capsules/gfh_*.json)
           if [ "${#capsules[@]}" -gt 0 ]; then echo "capsules=true" >> "$GITHUB_OUTPUT"; fi
