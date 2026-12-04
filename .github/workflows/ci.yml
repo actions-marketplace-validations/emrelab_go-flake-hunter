@@ -230,6 +230,7 @@ jobs:
   # this gate instead of turning an incomplete scan into a green check.
   self-hunt:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -254,13 +255,14 @@ jobs:
           # below was dead code until that was noticed (self-hunt @ d92e895).
           rc=0
           # The expanded suite exceeds the former 600-run ceiling. Use the
-          # normal 1000-run budget and require completion, with 15m wall time.
-          # --run-timeout: one compiled run of internal/gotest can spend most of
-          # the 2m default linking a fresh test binary while 19 packages share a
-          # 2-core runner (measured: 584 runs at ~0.6s each, then one run past
-          # the ceiling, exit 7). The ceiling stays a ceiling — a run that hangs
-          # still fails the hunt.
-          ./go-flake-hunter hunt ./... --capsule-dir "$RUNNER_TEMP/capsules" --fail-on-flake --short --budget 1000 --timeout 15m --run-timeout 4m || rc=$?
+          # normal 1000-run budget and require completion, with 25m wall time.
+          # --run-timeout: the repeat probe runs one test at -count=10, so a test
+          # that builds or execs a real package costs minutes in a single run
+          # once the runner is slower than a laptop (measured here: the whole
+          # package's -short suite is 7s, one probe run passed 45s locally and
+          # 4m on a shared runner). The ceiling stays a ceiling: a run that
+          # hangs still fails the hunt with exit 7.
+          ./go-flake-hunter hunt ./... --capsule-dir "$RUNNER_TEMP/capsules" --fail-on-flake --short --budget 1000 --timeout 25m --run-timeout 10m || rc=$?
           shopt -s nullglob
           capsules=("$RUNNER_TEMP"/capsules/gfh_*.json)
           if [ "${#capsules[@]}" -gt 0 ]; then echo "capsules=true" >> "$GITHUB_OUTPUT"; fi
