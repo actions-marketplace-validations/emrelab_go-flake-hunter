@@ -51,15 +51,27 @@ latest=$(git tag --list 'v[0-9]*' --sort=-version:refname | head -1)
 if [ -z "$latest" ]; then
   err "no v* tag in this clone, so no install line can be checked"
 else
+  # A release branch legitimately pins the tag it is preparing, before that tag
+  # exists: a PR cannot carry its own tag. The tree declares that version in the
+  # newest released CHANGELOG heading, so a pin may name either it or the latest
+  # tag. Anything else is still a stale pin, and once the tag exists `pending`
+  # is empty again, which restores the strict check.
+  declared=$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' CHANGELOG.md | head -1)
+  pending=""
+  if [ -n "$declared" ] && ! git rev-parse -q --verify "refs/tags/v$declared" >/dev/null; then
+    pending="v$declared"
+  fi
   for pinned in $(grep -rhoE "go (run|install) $module/cmd/$base@[A-Za-z0-9._-]+" \
                     --include='*.go' --include='*.md' . | sed 's/.*@//' | sort -u); do
     # @latest cannot go stale; a pinned tag can, and did.
     [ "$pinned" = "latest" ] && continue
-    [ "$pinned" = "$latest" ] \
+    [ "$pinned" = "$latest" ] || [ "$pinned" = "$pending" ] \
       || err "an install line pins @$pinned but the latest tag is $latest"
   done
-  grep -qF "\`$latest\` is the current release" docs/ARCHITECTURE.md \
-    || err "docs/ARCHITECTURE.md does not name $latest as the current release"
+  if ! grep -qF "\`$latest\` is the current release" docs/ARCHITECTURE.md &&
+     { [ -z "$pending" ] || ! grep -qF "\`$pending\` is the current release" docs/ARCHITECTURE.md; }; then
+    err "docs/ARCHITECTURE.md names neither $latest nor ${pending:-a prepared release} as the current release"
+  fi
 fi
 
 # 3. The action example must pin a tag that actually resolves.
@@ -71,7 +83,7 @@ if [ -z "$ref" ]; then
   err "no 'uses: emrelab/go-flake-hunter@<ref>' example found in $README"
 elif [ "$ref" = "main" ] || [ "$ref" = "master" ]; then
   err "the action example pins the mutable branch '$ref'"
-elif ! git rev-parse -q --verify "refs/tags/$ref" >/dev/null; then
+elif ! git rev-parse -q --verify "refs/tags/$ref" >/dev/null && [ "$ref" != "${pending:-}" ]; then
   err "the action example pins '$ref', which is not a tag in this clone"
 fi
 
