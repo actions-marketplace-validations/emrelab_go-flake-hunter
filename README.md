@@ -9,7 +9,7 @@
 
 > Reproduce the flake in 30 seconds instead of 30 minutes — and leave a permanent regression test in the repo.
 
-410 tests + 2 fuzz targets on macOS · CI on linux/macos/windows + a nightly sweep · zero dependencies ·
+411 tests + 2 fuzz targets on macOS · CI on linux/macos/windows + a nightly sweep · zero dependencies ·
 eight real upstream flake cases reduced to witnesses ([evidence](docs/real-world/README.md))
 
 Fixes found this way are merged upstream: [tailscale/tailscale#22408 and
@@ -70,14 +70,14 @@ linux and darwin (amd64/arm64), windows (amd64), each published with a
 `SHA256SUMS` file.
 
 ```sh
-# latest release (v0.5.0), linux-amd64 — swap the suffix for your platform
-curl -fsSLO https://github.com/emrelab/go-flake-hunter/releases/download/v0.5.0/go-flake-hunter-0.5.0-linux-amd64
-curl -fsSLO https://github.com/emrelab/go-flake-hunter/releases/download/v0.5.0/SHA256SUMS
+# latest release (v0.5.1), linux-amd64 — swap the suffix for your platform
+curl -fsSLO https://github.com/emrelab/go-flake-hunter/releases/download/v0.5.1/go-flake-hunter-0.5.1-linux-amd64
+curl -fsSLO https://github.com/emrelab/go-flake-hunter/releases/download/v0.5.1/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
-chmod +x go-flake-hunter-0.5.0-linux-amd64 && mv go-flake-hunter-0.5.0-linux-amd64 go-flake-hunter
+chmod +x go-flake-hunter-0.5.1-linux-amd64 && mv go-flake-hunter-0.5.1-linux-amd64 go-flake-hunter
 
 # or build it yourself (Go 1.26+)
-go install github.com/emrelab/go-flake-hunter/cmd/go-flake-hunter@v0.5.0
+go install github.com/emrelab/go-flake-hunter/cmd/go-flake-hunter@v0.5.1
 ```
 
 On Windows, save the Windows amd64 executable in a directory on
@@ -87,7 +87,7 @@ run the `go install` command above and add the output directory from
 under `go env GOPATH`.
 
 The GitHub Action prefers the prebuilt binary of the tag it is pinned to and
-falls back to building its own source, so `@v0.5.0` needs no toolchain setup
+falls back to building its own source, so `@v0.5.1` needs no toolchain setup
 beyond `actions/setup-go`.
 
 ## First 5 minutes
@@ -139,8 +139,8 @@ func TestFlakeRegression_TestVictim(t *testing.T) {
 ```
 
 The test count depends on the platform because build tags select different files.
-411 tests + 2 fuzz targets run on Linux, including a Linux-only executable race test.
-401 tests + 2 fuzz targets are selected on Windows, including its console and
+412 tests + 2 fuzz targets run on Linux, including a Linux-only executable race test.
+402 tests + 2 fuzz targets are selected on Windows, including its console and
 SARIF sharing tests; Unix-only tests do not run there.
 
 The price of the build tag: `go test ./...` does not see it. In exchange the
@@ -438,7 +438,7 @@ the same name as the repository, so the listing and the `uses:` line below
 match.
 
 ```yaml
-- uses: emrelab/go-flake-hunter@v0.5.0
+- uses: emrelab/go-flake-hunter@v0.5.1
   with:
     paths: ./...
     format: markdown

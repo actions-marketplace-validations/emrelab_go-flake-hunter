@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/emrelab/go-flake-hunter/internal/domain"
 )
 
 // The TUI's scan summary is the only place a TUI user learns what a scan
@@ -22,12 +24,16 @@ import (
 
 func runTUIScan(t *testing.T, dir string, mutate func(*tuiConfig)) tuiResult {
 	t.Helper()
-	cfg := tuiConfig{targets: []string{dir}, budget: 200, jobs: 1, timeout: 2 * time.Minute}
+	// The scan's own wall budget is deliberately generous: a CI runner hosts
+	// this test beside a parallel self-hunt, and a starved scan that times out
+	// reports exit 7/130 instead of the budget verdict the caller asserts. The
+	// per-run budget is what these tests vary; wall time must not decide them.
+	cfg := tuiConfig{targets: []string{dir}, budget: 200, jobs: 1, timeout: 5 * time.Minute}
 	if mutate != nil {
 		mutate(&cfg)
 	}
 	task := &tuiTask{kind: "scan", started: time.Now(), seen: map[string]bool{}}
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	return tuiRunTask(ctx, tuiRequest{kind: "scan"}, cfg, []string{dir}, task, Execute)
 }
@@ -215,6 +221,26 @@ func TestNeedsNet(t *testing.T) { t.Skip("no network") }
 
 // Budget exhaustion is not a skip and not a flake: the partial capsule is its
 // own unit and the run exits 4.
+// A starved scan must report a partial finding, not a skip. The fixture is a
+// fresh module, so its first build competes for the Go build cache with the
+// other packages a self-hunt scans in parallel; when that build outlives the
+// per-run ceiling the scan honestly reports an incomplete run (exit 7) instead
+// of spending its one-run budget, and the budget verdict this test asserts was
+// never reached. Retry that infrastructure outcome — never a wrong verdict:
+// a scan that completes with anything but exit 4 fails immediately.
+func starvedScan(t *testing.T, dir string) tuiResult {
+	t.Helper()
+	var res tuiResult
+	for attempt := 0; attempt < 3; attempt++ {
+		res = runTUIScan(t, dir, func(c *tuiConfig) { c.budget = 1 })
+		if res.code != domain.ExitPackageFailed {
+			return res
+		}
+		t.Logf("attempt %d: the fixture did not build inside the per-run ceiling (exit %d); retrying", attempt+1, res.code)
+	}
+	return res
+}
+
 func TestTUISummarySeparatesPartialFromSkipped(t *testing.T) {
 	var body strings.Builder
 	body.WriteString("package p\n\nimport \"testing\"\n\n")
@@ -222,7 +248,7 @@ func TestTUISummarySeparatesPartialFromSkipped(t *testing.T) {
 		fmt.Fprintf(&body, "func TestT%d(t *testing.T) {}\n", i)
 	}
 	dir := newFixture(t, "example.com/tuibudget", body.String())
-	res := runTUIScan(t, dir, func(c *tuiConfig) { c.budget = 1 })
+	res := starvedScan(t, dir)
 	if res.code != 4 {
 		t.Fatalf("budget exhaustion must exit 4, got %d (%q)", res.code, res.notice)
 	}

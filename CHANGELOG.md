@@ -6,6 +6,23 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.1] — 2026-12-05
+
+### Fixed
+- **`go install …@vX` reports the real version**: the linker stamp is empty on
+  that path (the Go command cannot pass `-ldflags`), so the binary called
+  itself `dev` while the module was v0.5.0 — in `version` output, in the SARIF
+  driver name and in every capsule's `tool.version`, which is the field a
+  shared capsule uses to say where its evidence came from. The version now
+  resolves as: explicit linker stamp, then the main module version Go records
+  in the build info, then `dev`. Pre-release and pseudo-version suffixes are
+  preserved (`v0.5.1-rc.1` → `0.5.1-rc.1`); `(devel)` and a missing build info
+  still report `dev`. Release binaries and the Action's prebuilt fast path are
+  unchanged: they pass `-ldflags` and the stamp still wins. A plain `go build`
+  in a tagged or committed checkout now reports what Go recorded
+  (the tag or a pseudo-version) instead of `dev`; `-buildvcs=false` still
+  yields `dev`.
+
 ## [0.5.0] — 2026-12-04
 
 ### Changed
