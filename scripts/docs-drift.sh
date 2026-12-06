@@ -8,6 +8,7 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 README=${README:-README.md}
+REFERENCE=${REFERENCE:-docs/REFERENCE.md}
 fail=0
 err() { echo "docs-drift: $*" >&2; fail=1; }
 
@@ -105,7 +106,7 @@ awk '
   /^Real output/ { seen = 1; next }
   seen && /^```/ { if (inb) exit; inb = 1; next }
   inb { print }
-' "$README" > "$tmp/doc"
+' "$REFERENCE" > "$tmp/doc"
 
 if [ ! -s "$tmp/actual" ] || [ ! -s "$tmp/doc" ]; then
   err "could not extract the sample output (doc block or fixture run empty)"
@@ -119,7 +120,7 @@ else
       -e '/^$/d'
   }
   if ! diff -u <(norm "$tmp/doc") <(norm "$tmp/actual") > "$tmp/diff"; then
-    err "the README sample output differs from the binary's"
+    err "the reference sample output differs from the binary's"
     sed -n '1,40p' "$tmp/diff" >&2
   fi
 fi
@@ -156,16 +157,16 @@ for pin in $doc_pins; do
     || err "docs pin $pin but this repo runs $action@$want"
 done
 
-# 7. The banner's test count is a claim about the suite, and it drifted: it
-#    read "257 tests" long after there were 209, because nobody re-counts a
-#    number by hand. Count what the toolchain sees instead.
+# 7. If the README claims a test count, it must match the suite. The concise
+#    README no longer has to carry a platform-specific count.
 listout="$tmp/tests.list"
 if ! go test -list '.*' ./... > "$listout" 2> "$tmp/tests.err"; then
   err "go test -list failed, so the README's test count cannot be verified"
 else
   ntest=$(grep -cE '^Test' "$listout")
   nfuzz=$(grep -cE '^Fuzz' "$listout")
-  if ! grep -qE "^${ntest} tests \+ ${nfuzz} fuzz targets" README.md; then
+  if grep -qE '^[0-9]+ tests \+ [0-9]+ fuzz targets' "$README" &&
+     ! grep -qE "^${ntest} tests \+ ${nfuzz} fuzz targets" "$README"; then
     err "README must say '${ntest} tests + ${nfuzz} fuzz targets' (from go test -list)"
   fi
 fi
@@ -176,7 +177,7 @@ for pkg in internal/*/; do
 done
 for code in $(awk '/^[[:space:]]*Exit[A-Za-z]+[[:space:]]*=/ {print $3}' internal/domain/errors.go); do
   cell=$(printf '| `%s` |' "$code")
-  grep -Fq "$cell" README.md || err "README is missing exit $code"
+  grep -Fq "$cell" "$REFERENCE" || err "$REFERENCE is missing exit $code"
   grep -Fq "$cell" docs/ARCHITECTURE.md || err "architecture is missing exit $code"
 done
 series=$(git tag --list 'v[0-9]*' --sort=-version:refname | sed -n '1s/^v\([0-9]*\.[0-9]*\)\..*/\1.x/p')

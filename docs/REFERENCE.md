@@ -1,5 +1,24 @@
 # Command and CI reference
 
+Real output from `testdata/fixtures/order-basic`:
+
+```text
+flake found: TestVictim
+  package      : fixture/orderbasic
+  class        : order
+  polluter     : TestPolluter
+  run          : 3/3 failed
+  Wilson 95%   : 43.9%–100.0%
+  deterministic: yes
+  evidence     : TestPolluter writes, TestVictim reads: seeded
+
+  reproduce:
+    go-flake-hunter replay "./.go-flake-hunter/gfh_9d4a2c16eca3.json" --pkg "." -n 1
+
+  capsule      : gfh_9d4a2c16eca3
+  status       : confirmed
+```
+
 ## Commands
 
 ### Interactive terminal
