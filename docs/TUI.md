@@ -14,13 +14,16 @@ the ordinary commands.
 |---|---|
 | Overview | Start a scan, browse findings, replay, preview, check environment |
 | Findings | Filter with `/`, move with arrows or j/k, Enter for details, r to replay, g to preview |
-| Activity | Follow package phases, elapsed time and run budget; scroll logs or source; arrows pan long lines |
+| Activity | Follow package phases, elapsed time and run budget; scroll wrapped logs or source; arrows pan source lines |
 | Settings | Edit targets, budget, timeout, workers, capsule directory, short/race; reload catalog |
 
 Tab / Shift+Tab and 1–4 switch views. Escape closes an editor, detail or prompt.
 `?` opens scrollable help. Settings cannot change during a task. The target
 editor accepts one path or pattern, including spaces; supply multiple targets
 at launch. Settings are session-only. `NO_COLOR` disables color styling.
+Paths within the directory where the TUI was started are displayed relative to
+that directory in activity and finding details. Paths outside it remain absolute.
+The source preview retains the exact generated text, including any paths.
 
 ## Preview and write
 

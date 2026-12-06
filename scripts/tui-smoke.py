@@ -189,11 +189,11 @@ def render(frame, path):
         raise RuntimeError("no monospace font for --preview-dir")
     font = ImageFont.truetype(font_path, 16)
     cell, line = font.getlength("M"), 24
-    image = Image.new("RGB", (round(110*cell+32), 34*line+46), (15, 23, 42))
+    image = Image.new("RGB", (round(110*cell+32), 34*line+46), (25, 25, 25))
     draw = ImageDraw.Draw(image)
-    draw.text((16, 8), "go-flake-hunter  ·  live terminal capture", font=font, fill=(148,163,184))
+    draw.text((16, 8), "go-flake-hunter  ·  live terminal capture", font=font, fill=(165,163,156))
     x = y = 0
-    fg, bg = (226,232,240), (15,23,42)
+    fg, bg = (232,230,223), (25,25,25)
     i = 0
     while i < len(frame):
         match = ANSI.match(frame, i)
@@ -202,7 +202,7 @@ def render(frame, path):
             nums = [int(v) for v in args.split(";") if v.isdigit()]
             if cmd == "m":
                 if args == "0":
-                    fg, bg = (226,232,240), (15,23,42)
+                    fg, bg = (232,230,223), (25,25,25)
                 else:
                     j = 0
                     while j < len(nums):
@@ -213,7 +213,8 @@ def render(frame, path):
                         else: j += 1
             elif cmd == "G": x = (nums[0] if nums else 1)-1
             elif cmd == "K":
-                draw.rectangle((16, 38+y*line, image.width-16, 38+(y+1)*line), fill=bg)
+                left = 16 if nums and nums[0] == 2 else 16+x*cell
+                draw.rectangle((left, 38+y*line, image.width-16, 38+(y+1)*line), fill=bg)
             i = match.end()
             continue
         char = frame[i]

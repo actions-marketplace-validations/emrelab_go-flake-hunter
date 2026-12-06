@@ -112,8 +112,9 @@ func compileCmd(ctx context.Context, args []string, out IO) error {
 	}
 
 	if dryRun {
-		_, _ = fmt.Fprintf(out.Stdout, "will write: %s\n", filepath.Join(pkgDir, compile.OutputName(pkgDir, sourceFile(pkgDir, c.Witness.Victim.Name), c.Witness.Victim.Name)))
-		_, _ = fmt.Fprintf(out.Stdout, "command   : %s\n", compile.CommandLine(c))
+		cwd, _ := os.Getwd()
+		_, _ = fmt.Fprintf(out.Stdout, "will write: %s\n", tuiDisplayPaths(filepath.Join(pkgDir, compile.OutputName(pkgDir, sourceFile(pkgDir, c.Witness.Victim.Name), c.Witness.Victim.Name)), cwd))
+		_, _ = fmt.Fprintf(out.Stdout, "command   : %s\n", tuiDisplayPaths(compile.CommandLine(c), cwd))
 		return nil
 	}
 
@@ -127,8 +128,9 @@ func compileCmd(ctx context.Context, args []string, out IO) error {
 		return err
 	}
 
-	_, _ = fmt.Fprintf(out.Stdout, "regression test written: %s\n", path)
-	_, _ = fmt.Fprintf(out.Stdout, "run              : %s\n", compile.CommandLine(c))
+	cwd, _ := os.Getwd()
+	_, _ = fmt.Fprintf(out.Stdout, "regression test written: %s\n", tuiDisplayPaths(path, cwd))
+	_, _ = fmt.Fprintf(out.Stdout, "run              : %s\n", tuiDisplayPaths(compile.CommandLine(c), cwd))
 
 	if verify {
 		st, verr := verifyCompiled(ctx, &gotest.Exec{}, pkgDir, c, out)

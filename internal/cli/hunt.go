@@ -282,6 +282,9 @@ func (s *scanner) emit(c domain.Capsule) error {
 	if s.o.format == "json" || s.o.format == "sarif" {
 		return nil
 	}
+	// Keep stored and machine-readable capsules unchanged; shorten only the
+	// command shown in a human-readable report.
+	c.Repro.Command = tuiDisplayPaths(c.Repro.Command, s.cwd)
 	return writeCapsule(s.out, s.o.format, c)
 }
 
@@ -470,7 +473,7 @@ func (s *scanner) pkg(ctx context.Context, pkgArg string) error {
 		return domain.Wrap(domain.ErrInternal, "could not acquire lock: %v", lerr)
 	}
 	if removed, err := cleanupWitnesses(dir); err == nil && len(removed) > 0 && s.o.verbose {
-		_, _ = fmt.Fprintf(s.out.Stderr, "cleaned: %s\n", strings.Join(removed, ", "))
+		_, _ = fmt.Fprintf(s.out.Stderr, "cleaned: %s\n", tuiDisplayPaths(strings.Join(removed, ", "), s.cwd))
 	}
 
 	tests, err := s.runner.Discover(lockCtx, dir)
@@ -485,7 +488,7 @@ func (s *scanner) pkg(ctx context.Context, pkgArg string) error {
 		}
 	}
 	if len(tests) == 0 {
-		_, _ = fmt.Fprintf(s.out.Stderr, "%s: no tests found\n", pkgArg)
+		_, _ = fmt.Fprintf(s.out.Stderr, "%s: no tests found\n", tuiDisplayPaths(pkgArg, s.cwd))
 		return nil
 	}
 
@@ -500,7 +503,7 @@ func (s *scanner) pkg(ctx context.Context, pkgArg string) error {
 	}
 
 	if len(pkgFacts.ExternalDependencies) > 0 {
-		_, _ = fmt.Fprintf(s.out.Stderr, "%s: external dependencies (static, package-wide): %s; clock/network/database control is outside go-flake-hunter; reproduction probes still run\n", pkgArg, strings.Join(pkgFacts.ExternalDependencies, "; "))
+		_, _ = fmt.Fprintf(s.out.Stderr, "%s: external dependencies (static, package-wide): %s; clock/network/database control is outside go-flake-hunter; reproduction probes still run\n", tuiDisplayPaths(pkgArg, s.cwd), strings.Join(pkgFacts.ExternalDependencies, "; "))
 	}
 	for _, t := range tests {
 		s.scanned++
@@ -633,10 +636,10 @@ func (s *scanner) pkg(ctx context.Context, pkgArg string) error {
 			return stopCause
 		}
 		if (s.o.format == "" || s.o.format == "text") && c.Status == domain.StatusConfirmed && !c.Witness.CrossBinary && !c.Witness.CrossClause {
-			_, _ = fmt.Fprintf(s.out.Stdout, "\n  next: go-flake-hunter compile %s --pkg %s --verify\n", quoteArg(path), quoteArg(dir))
+			_, _ = fmt.Fprintf(s.out.Stdout, "\n  next: go-flake-hunter compile %s --pkg %s --verify\n", quoteArg(tuiDisplayPaths(path, s.cwd)), quoteArg(tuiDisplayPaths(dir, s.cwd)))
 		}
 		if s.o.verbose {
-			_, _ = fmt.Fprintf(s.out.Stderr, "\n  written: %s\n", path)
+			_, _ = fmt.Fprintf(s.out.Stderr, "\n  written: %s\n", tuiDisplayPaths(path, s.cwd))
 		}
 	}
 	return nil
@@ -937,7 +940,7 @@ func (s *scanner) writePartial(ctx context.Context, t domain.TestID, dir, relDir
 		}
 		return cause
 	}
-	if err := report.Partial(s.out.Stdout, c, infos, path, partialHint(cause)); err != nil {
+	if err := report.Partial(s.out.Stdout, c, infos, tuiDisplayPaths(path, s.cwd), partialHint(cause)); err != nil {
 		return err
 	}
 	// Keep the error: the exit code (4 / 130) comes from here.

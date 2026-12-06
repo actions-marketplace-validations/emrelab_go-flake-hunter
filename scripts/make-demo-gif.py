@@ -91,7 +91,7 @@ def render(lines: list[str], partial: str, font: ImageFont.FreeTypeFont) -> Imag
     y = TITLE_H + PAD
     # The last visible line is the command being typed; everything above is output.
     for line in lines:
-        draw.text((PAD, y), line, font=font, fill=colour(line))
+        draw.text((PAD, y), line.expandtabs(4), font=font, fill=colour(line))
         y += FONT_SIZE + 4
     if partial:
         draw.text((PAD, y), "$ ", font=font, fill=GREEN)
@@ -116,18 +116,18 @@ def main() -> int:
     viewport = (HEIGHT - TITLE_H - 2 * PAD) // per_line - 1
 
     # Capture everything first: the rendering below must never wait on a process.
-    demo = os.path.abspath(DEMO_DIR)
-    capsule_dir = os.path.join(demo, ".go-flake-hunter")
-    shutil.rmtree(capsule_dir, ignore_errors=True)
     steps: list[tuple[str, object]] = []
-    try:
+    # Use a disposable checkout so generating documentation never removes or
+    # overwrites a developer's existing capsules or generated regressions.
+    with tempfile.TemporaryDirectory(prefix="gfh-cli-gif-") as scratch:
+        demo = os.path.join(scratch, "checkout-service")
+        shutil.copytree(DEMO_DIR, demo, ignore=shutil.ignore_patterns(
+            ".go-flake-hunter", "*_goflakehunter_test.go", "zz_goflakehunter_*"))
         for command in COMMANDS:
             steps.append(("type", command))
             for line in run(binary, command.split()[1:], demo):
                 steps.append(("line", line))
             steps.append(("line", ""))
-    finally:
-        shutil.rmtree(capsule_dir, ignore_errors=True)
 
     frames: list[Image.Image] = []
     screen: list[str] = []

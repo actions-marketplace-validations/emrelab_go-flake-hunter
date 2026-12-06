@@ -36,22 +36,22 @@ This decision is the single thing that kept the MVP inside one developer’s rea
 ## 2. Layers
 
 ```
-┌─────────────────────────────────────────────────────────────┐
+┌──────────────────────────────────────────────────────────────────────┐
 │  cmd/go-flake-hunter         main() → cli.Execute() → os.Exit(code)  │
-└───────────────────────────┬─────────────────────────────────┘
+└───────────────────────────┬──────────────────────────────────────────┘
                             │
-┌───────────────────────────▼─────────────────────────────────┐
+┌───────────────────────────▼──────────────────────────────────┐
 │  internal/cli        argument → command → report → exit code │
 │  (hunt / repro / compile / replay / explain)                 │
-└───────────────────────────┬─────────────────────────────────┘
+└───────────────────────────┬──────────────────────────────────┘
                             │
-┌───────────────────────────▼─────────────────────────────────┐
-│  internal/probe         hypothesis order: repeat→order→      │
+┌───────────────────────────▼───────────────────────────────────┐
+│  internal/probe         hypothesis order: repeat→order→       │
 │                         parallel→env                          │
-│  ┌──────────────────────────────────────────────────────┐   │
-│  │  internal/search   ddmin + verified minimization      │   │
-│  └──────────────────────────────────────────────────────┘   │
-└────┬──────────────┬──────────────┬──────────────┬───────────┘
+│  ┌──────────────────────────────────────────────────────┐     │
+│  │  internal/search   ddmin + verified minimization     │     │
+│  └──────────────────────────────────────────────────────┘     │
+└────┬──────────────┬──────────────┬──────────────┬─────────────┘
      │              │              │              │
 ┌────▼─────┐ ┌──────▼──────┐ ┌─────▼──────┐ ┌────▼─────────┐
 │ gotest   │ │  harness    │ │  facts     │ │  evidence    │
@@ -59,11 +59,11 @@ This decision is the single thing that kept the MVP inside one developer’s rea
 └────┬─────┘ └──────┬──────┘ └─────┬──────┘ └────┬─────────┘
      │              │              │              │
      │       ┌──────▼──────────────▼──────────────▼───────┐
-     │       │  internal/capsule        permanent artifact │
-     │       └──────────────────┬──────────────────────────┘
+     │       │  internal/capsule        permanent artifact│
+     │       └──────────────────┬─────────────────────────┘
      │                          │
 ┌────▼──────────────────────────▼─────────────────────────────┐
-│  internal/compile     capsule → *_goflakehunter_test.go        │
+│  internal/compile     capsule → *_goflakehunter_test.go     │
 └─────────────────────────────────────────────────────────────┘
 
   Cross-cutting: internal/domain (types) · internal/policy (budget, redaction)
@@ -941,7 +941,6 @@ Example fake universe: `TestVictim` fails only when `RunRegex` covers all tests 
 | `repeat-accumulate` | global counter, fails on round 2 | `KindRepeat` |
 | `clause-mismatch` | mixed `package foo` + `package foo_test` | `ErrUnsupportedTest` |
 | `synctest-bubble` | `testing/synctest` bubble (needs Go ≥ 1.26) | facts only: `TestSynctest` names the bubble tests, none flaky |
-
 | `parallel-clause` | `t.Parallel()` with the polluter in the other clause | `ErrUnsupportedTest` |
 
 

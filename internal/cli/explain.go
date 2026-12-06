@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"flag"
+	"os"
 
 	"github.com/emrelab/go-flake-hunter/internal/capsule"
 	"github.com/emrelab/go-flake-hunter/internal/domain"
@@ -33,6 +34,10 @@ func explainCmd(ctx context.Context, args []string, out IO) error {
 	c, err := capsule.NewStore(storeDir).Read(id)
 	if err != nil {
 		return domain.Wrap(domain.ErrUsage, "%s", err)
+	}
+	if format == "text" || format == "markdown" {
+		cwd, _ := os.Getwd()
+		c.Repro.Command = tuiDisplayPaths(c.Repro.Command, cwd)
 	}
 	return writeCapsule(out, format, c)
 }
