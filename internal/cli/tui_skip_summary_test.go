@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +26,19 @@ import (
 
 func runTUIScan(t *testing.T, dir string, mutate func(*tuiConfig)) tuiResult {
 	t.Helper()
+	if runtime.GOOS == "linux" {
+		// The Linux self-hunt holds the CLI test binary's cache lease while
+		// these nested scans run. Use a separate binary cache for the fixture
+		// so it cannot wait on the parent's lease stripe.
+		if os.Getenv("GOCACHE") == "" {
+			cache, err := exec.CommandContext(t.Context(), "go", "env", "GOCACHE").Output()
+			if err != nil {
+				t.Fatalf("resolve Go build cache: %v", err)
+			}
+			t.Setenv("GOCACHE", strings.TrimSpace(string(cache)))
+		}
+		t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	}
 	// The scan's own wall budget is deliberately generous: a CI runner hosts
 	// this test beside a parallel self-hunt, and a starved scan that times out
 	// reports exit 7/130 instead of the budget verdict the caller asserts. The

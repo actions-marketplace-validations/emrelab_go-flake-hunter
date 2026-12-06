@@ -6,6 +6,24 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.2] — 2026-12-06
+
+### Performance
+
+- Buffer small test JSON streams and decode larger streams as they arrive. Skip
+  normalization searches when their required characters are absent.
+- On an Apple M4, three paired high-output runs per mode measured 27% and 33%
+  lower paired median wall time with the compiled runner and Go driver,
+  respectively. Median peak RSS fell by 22% and 40%. One compiled pair was slower.
+  Five warm pairs of a 1,200-test clean scan had a paired median difference of
+  about 0%, and a single cold pair was 2% slower. The cause of earlier clean-scan
+  slowdowns remains unresolved.
+
+### Changed
+
+- Pin installation instructions and the generated GitHub Actions workflow to
+  v0.5.2.
+
 ## [0.5.1] — 2026-12-05
 
 ### Fixed
