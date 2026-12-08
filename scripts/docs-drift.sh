@@ -13,7 +13,12 @@ fail=0
 err() { echo "docs-drift: $*" >&2; fail=1; }
 
 # 1. Claims that a release does not exist.
-if grep -rn "cut yet\|has been cut\|not been published" --include='*.md' . \
+#
+# Whole English phrases, not fragments. The old pattern searched for "cut yet"
+# and matched the middle of the Turkish word "mevcut" ("mevcut yetenek"), so a
+# roadmap that never mentioned releases failed the gate. A false positive here
+# blocks CI on prose, which is the same trust loss as a missed claim.
+if grep -rniE 'no release (has been|was|is) (cut|published)|(has|have) not been (cut|published)|not been published yet' --include='*.md' . \
    | grep -v CHANGELOG.md | grep -v 'docs-drift'; then
   err "a doc still claims no release exists"
 fi
