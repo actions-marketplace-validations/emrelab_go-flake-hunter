@@ -36,6 +36,19 @@ func (e *Exec) Discover(ctx context.Context, pkgDir string) ([]domain.TestID, er
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		// A TestMain that exits before printing the list still lets the binary
+		// report what happened; a build failure never runs the binary at all.
+		// The two are different verdicts (exit 7 "package failed" vs exit 6
+		// "does not build"), and conflating them sends the reader hunting for
+		// a compiler error that does not exist.
+		if strings.Contains(stdout.String(), "[setup failed]") || strings.Contains(stderr.String(), "[setup failed]") {
+			detail := strings.TrimSpace(stderr.String())
+			if detail == "" {
+				detail = strings.TrimSpace(stdout.String())
+			}
+			return nil, domain.Wrap(domain.ErrPackageFailed, "%s failed before listing its tests: %s",
+				pkgDir, firstLines(detail, 3))
+		}
 		// A TestMain that exits non-zero even for -test.list still lets the
 		// binary print the list first (measured: a successful suite with a
 		// non-zero TestMain exited 7/1 and the package was reported as a build
