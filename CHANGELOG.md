@@ -6,6 +6,64 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A committed capsule's reproduce command carries only paths a reader can
+  use**: `hunt` rendered `repro.command` with absolute paths while
+  `target.relDir` and `target.polluterRelDir` were already relative, so a
+  capsule shared from another machine reproduced nothing. Paths inside the
+  invocation tree are now relative; a path outside it stays absolute, because a
+  chain of `..` is no more portable, only harder to read.
+- **`compile` keeps the capsule's recorded directory**: the command assigned the
+  resolved package directory to `Target.RelDir`, so every `compile`/`compile
+  --verify` wrote a machine-specific absolute path into the committed regression
+  test's "Reproduce" header and into the stored capsule (whose id did not
+  change, so the evidence changed silently). The capsule keeps what its hunt
+  recorded; rendering uses the invocation directory.
+- **A clean scan names the tests that never ran**: the skipped-test list was
+  written on the package worker and dropped when the worker's result merged
+  into the scan, so the text summary said only "flake not found" for a package
+  whose tests all skipped. JSON output was already correct.
+- **A `TestMain` that dies before listing is a package failure, not a build
+  failure**: the package compiles and the test binary runs, so exit 6 ("package
+  does not build") sent the reader looking for a compiler error that is not
+  there. It now reports exit 7 with the package named, matching the exit-code
+  contract and `repro --from-json`'s existing split.
+- **A corrupt capsule is a usage error**: a truncated download, merge conflict
+  or hand edit was classified as an internal error — exit 2 with an "internal
+  error" sentence, which tells the user to file a bug for their own artifact.
+  The class check below it already stated the rule.
+- **The jamf-cli recording's file links resolve**: its capsule keeps the
+  pre-rename `fs_` prefix (the transcripts are evidence and stay untouched), but
+  the README linked a `gfh_` file that does not exist.
+- **A capsule path recorded on Windows replays elsewhere**: `relDir`,
+  `polluterRelDir` and the reproduce command now use forward slashes, which the
+  go tool, the shell and this CLI all accept. A capsule produced on Windows used
+  to carry `sub\pkg`, which Linux and macOS read as one literal directory name.
+- **Two Action invocations in one job no longer share a file**: the report and
+  SARIF paths were fixed names under `$RUNNER_TEMP`, so a matrix or a workflow
+  that used the action twice overwrote the first run's report, and the summary
+  and upload steps published whichever file survived. Each invocation now writes
+  into its own directory and publishes the path as a step output; the SARIF file
+  also no longer collides with `--format sarif`'s own report name.
+- **`doctor` names the fix when a directory has no tests of its own**:
+  `doctor .` on a directory whose tests live in subpackages reported
+  "matched no test packages" and nothing else. It now suggests `./...`, which is
+  the pattern that actually covers the checkout.
+
+### Changed
+
+- **`docs-drift` matches whole phrases**: the "no release exists" check looked
+  for the fragment "cut yet", which matched the middle of the Turkish word
+  "mevcut" and failed CI on a roadmap that never mentioned releases.
+- **Action metadata matches the product**: the Marketplace description claimed
+  a 1-minimal witness unconditionally (deterministic witnesses are 1-minimal;
+  probabilistic ones are the smallest set the search found — the limitation
+  every other surface states), `format` lists `sarif`, and a SARIF document is
+  no longer pasted into the job summary as raw JSON.
+- **`CONTRIBUTING` describes the CI matrix it has**: the race suite runs on all
+  three operating systems with Go 1.26 and 1.27, not 1.27 on Linux only.
+
 ## [0.5.2] — 2026-12-06
 
 ### Performance
