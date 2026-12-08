@@ -70,8 +70,10 @@ run_hunt_step() {
 
 echo "== 2-6. step scripts + checks =="
 run_hunt_step; status=$?
-report="$RUNNER_TEMP/go-flake-hunter-report.$FS_FORMAT"
-[ -f "$report" ] && cat "$report" >> "$GITHUB_STEP_SUMMARY"
+# The step publishes its own report path: two invocations in one job must not
+# share a file, so the smoke reads the output instead of guessing a name.
+report=$(sed -n 's/^report=//p' "$GITHUB_OUTPUT")
+[ -n "$report" ] && [ -f "$report" ] && cat "$report" >> "$GITHUB_STEP_SUMMARY"
 shopt -s nullglob
 stage=$(sed -n 's/^capsules=//p' "$GITHUB_OUTPUT")
 staged=0
@@ -88,7 +90,8 @@ grep -q "^### flake: " "$report" || { echo "FAIL: no markdown heading"; fail=1; 
 # json format: the count must still be 1 and the output must be a single valid document.
 FS_FORMAT=json; : > "$GITHUB_OUTPUT"; run_hunt_step >/dev/null; json_status=$?
 grep -q "flakes=1" "$GITHUB_OUTPUT" || { echo "FAIL: not flakes=1 in json format: $(cat "$GITHUB_OUTPUT")"; fail=1; }
-python3 - "$RUNNER_TEMP/go-flake-hunter-report.json" <<'PY' || { echo "FAIL: json output is not a single document"; fail=1; }
+json_report=$(sed -n 's/^report=//p' "$GITHUB_OUTPUT")
+python3 - "$json_report" <<'PY' || { echo "FAIL: json output is not a single document"; fail=1; }
 import json,sys
 json.load(open(sys.argv[1]))
 PY
@@ -333,12 +336,42 @@ FS_FORMAT=markdown
 FS_SARIF=false
 FS_FAIL=false
 
+echo "== report and SARIF isolation: two invocations do not share a file =="
+# Both used to be fixed names under $RUNNER_TEMP, so a second `uses:` of this
+# action in one job (or a matrix sharing a runner) overwrote the first run's
+# report, and the summary/upload steps published whichever survived.
+FS_FORMAT=markdown FS_SARIF=true FS_FAIL=false
+step_in "$REPO"; first_report=$(sed -n 's/^report=//p' "$GITHUB_OUTPUT"); first_sarif=$(sed -n 's/^sarif=//p' "$GITHUB_OUTPUT")
+step_in "$clean"; second_report=$(sed -n 's/^report=//p' "$GITHUB_OUTPUT"); second_sarif=$(sed -n 's/^sarif=//p' "$GITHUB_OUTPUT")
+[ -n "$first_report" ] && [ -n "$second_report" ] && [ "$first_report" != "$second_report" ] ||
+  { echo "FAIL: two invocations shared the report path ($first_report)"; fail=1; }
+[ -n "$first_sarif" ] && [ "$first_sarif" != "$second_sarif" ] ||
+  { echo "FAIL: two invocations shared the SARIF path ($first_sarif)"; fail=1; }
+grep -q '### flake: ' "$first_report" 2>/dev/null ||
+  { echo "FAIL: the flake run's report was lost"; fail=1; }
+grep -q '### flake: ' "$second_report" 2>/dev/null &&
+  { echo "FAIL: the clean run's report carries the other run's finding"; fail=1; }
+[ -f "$first_sarif" ] && [ -f "$second_sarif" ] || { echo "FAIL: a SARIF file is missing"; fail=1; }
+FS_SARIF=false
+
 echo "== report write failure =="
-mv "$report" "$SCRATCH/markdown-report" && mkdir "$report" || exit 1
+# The report file cannot be created (a full disk, a vanished directory). A
+# mktemp shim hands back a work directory that is read-only, so the hunt itself
+# runs — capsules and stdout are fine — and only `tee` fails, which is the
+# branch under test: exit 10, no outputs, and a message naming the problem.
+realmktemp=$(command -v mktemp)
+shim="$SCRATCH/roshim"; mkdir -p "$shim"
+{
+  echo '#!/bin/sh'
+  echo 'd=$("$GFH_REAL_MKTEMP" "$@") || exit $?'
+  echo 'case "$*" in *gfh-run*) chmod 555 "$d" 2>/dev/null ;; esac'
+  echo 'printf "%s\n" "$d"'
+} > "$shim/mktemp"
+chmod +x "$shim/mktemp"
 for FS_FAIL in false true; do
   : > "$GITHUB_OUTPUT"
   failure_log="$SCRATCH/report-error-$FS_FAIL.log"
-  run_hunt_step >/dev/null 2>"$failure_log"; report_status=$?
+  PATH="$shim:$PATH" GFH_REAL_MKTEMP="$realmktemp" run_hunt_step >/dev/null 2>"$failure_log"; report_status=$?
   if [ "$report_status" != "10" ] || [ -s "$GITHUB_OUTPUT" ] ||
      ! grep -q 'could not write the report' "$failure_log"; then
     echo "FAIL: unwritable report with gate=$FS_FAIL must exit 10 without outputs, got $report_status"
