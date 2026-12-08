@@ -423,7 +423,7 @@ func sarifTarget(path string) (string, os.FileInfo, error) {
 // absolute path, so a capsule committed to a PR carried /Users/<name>/... and
 // the reproduce command only worked on the machine that produced it.
 func (s *scanner) relDir(dir string) string {
-	if s.cwd == "" {
+	if dir == "" || s.cwd == "" {
 		return dir
 	}
 	rel, err := filepath.Rel(s.cwd, dir)
@@ -434,6 +434,31 @@ func (s *scanner) relDir(dir string) string {
 	// absolute path; relative to cwd always produces the right command.
 	return rel
 }
+
+// portablePath renders p for a command that ships inside an artifact (a capsule
+// committed to a repository). Inside the invocation tree the relative form is
+// portable; outside it, a chain of ".." is only harder to read, so the absolute
+// path stays.
+func portablePath(cwd, p string) string {
+	if p == "" || cwd == "" {
+		return p
+	}
+	rel, err := filepath.Rel(cwd, p)
+	if err != nil || rel == "" {
+		return p
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return p
+	}
+	return portableSlash(rel)
+}
+
+// portableSlash makes a path safe to store in a capsule. Windows separators
+// become forward slashes, which the go tool, the shell and this tool all accept,
+// so a capsule recorded there reproduces on Linux and macOS. On Unix this is
+// identity — a backslash is a legal filename character and filepath.ToSlash
+// leaves it alone.
+func portableSlash(p string) string { return filepath.ToSlash(p) }
 
 // polluterRel is the --polluter-pkg directory in the same run-relative form
 // relDir produces; empty when the cross-binary engine (#6) was not enabled.
@@ -606,7 +631,15 @@ func (s *scanner) pkg(ctx context.Context, pkgArg string) error {
 			}
 		}
 		store := capsule.NewStore(capsuleDir(s.o.dir, dir))
-		c.Repro.Command = reproCommand(c, store.Path(c.ID), dir, s.o.polluterDir)
+		// Everything the command names is rendered relative to the invocation
+		// directory: a capsule is committed and shared, so an absolute path
+		// from the machine that produced it is not a reproduce command for
+		// anyone else. A path outside the invocation tree stays absolute — a
+		// chain of ".." is no more portable, only harder to read.
+		c.Repro.Command = reproCommand(c,
+			portablePath(s.cwd, store.Path(c.ID)),
+			portablePath(s.cwd, dir),
+			portablePath(s.cwd, s.o.polluterDir))
 		path, err := store.Write(c)
 		if err != nil {
 			return err
@@ -971,7 +1004,7 @@ func partialHint(cause error) string {
 // buildPartialCapsule is the artifact of a hunt that produced no witness.
 func buildPartialCapsule(t domain.TestID, st repoState, relDir, note string) domain.Capsule {
 	base := baseCapsule(st)
-	target := domain.Target{Package: t.Package, RelDir: relDir, Victim: t.Name}
+	target := domain.Target{Package: t.Package, RelDir: portableSlash(relDir), Victim: t.Name}
 	c := base
 	c.Target = target
 	c.Status = domain.StatusPartial
@@ -1023,13 +1056,13 @@ func attemptInfos(res *probe.Result) []report.AttemptInfo {
 // static evidence the AST scan can supply.
 func buildCapsule(w *domain.Witness, dir string, st repoState, f facts.PkgFacts, relDir, polluterRelDir string) domain.Capsule {
 	c := baseCapsule(st)
-	c.Target = domain.Target{Package: w.Victim.Package, RelDir: relDir, Victim: w.Victim.Name}
+	c.Target = domain.Target{Package: w.Victim.Package, RelDir: portableSlash(relDir), Victim: w.Victim.Name}
 	if pos, ok := f.TestPos[w.Victim.Name]; ok && pos.Line > 0 {
 		c.Target.VictimFile = filepath.Base(pos.File)
 		c.Target.VictimLine = pos.Line
 	}
 	if w.CrossBinary {
-		c.Target.PolluterRelDir = polluterRelDir
+		c.Target.PolluterRelDir = portableSlash(polluterRelDir)
 	}
 	c.Kind = w.Kind
 	c.Witness = domain.Witness{
@@ -1099,9 +1132,12 @@ func stepsFor(w *domain.Witness) []domain.Step {
 }
 
 func reproCommand(c domain.Capsule, path, dir, polluterDir string) string {
-	command := "go-flake-hunter replay " + quoteArg(path) + " --pkg " + quoteArg(dir) + " -n 1"
+	// Forward slashes: the command is stored in a capsule that may be read on
+	// another OS, and every consumer here (go tool, shell, this CLI) accepts
+	// them. filepath.ToSlash is identity where the separator already is "/".
+	command := "go-flake-hunter replay " + quoteArg(portableSlash(path)) + " --pkg " + quoteArg(portableSlash(dir)) + " -n 1"
 	if c.Witness.CrossBinary && polluterDir != "" {
-		command += " --polluter-pkg " + quoteArg(polluterDir)
+		command += " --polluter-pkg " + quoteArg(portableSlash(polluterDir))
 	}
 	if c.Kind == domain.KindEnv && len(c.Witness.EnvDiff) > 0 {
 		command += " --env " + quoteArg(c.Witness.EnvDiff[0]+"="+policy.RedactionPlaceholder)

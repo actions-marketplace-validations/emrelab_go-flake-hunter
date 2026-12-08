@@ -13,7 +13,7 @@ flake found: TestVictim
   evidence     : TestPolluter writes, TestVictim reads: seeded
 
   reproduce:
-    go-flake-hunter replay "./.go-flake-hunter/gfh_9d4a2c16eca3.json" --pkg "." -n 1
+    go-flake-hunter replay ".go-flake-hunter/gfh_9d4a2c16eca3.json" --pkg "." -n 1
 
   capsule      : gfh_9d4a2c16eca3
   status       : confirmed
