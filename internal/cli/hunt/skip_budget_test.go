@@ -97,6 +97,42 @@ func TestSkipped(t *testing.T) {
 	}
 }
 
+// The clean-scan summary must name the tests that never ran. The list used to
+// be written on the package worker and dropped when the worker's result merged
+// into the scan, so the text report said only "flake not found" while the JSON
+// document carried the skip. Hiding it behind a clean verdict is exactly the
+// false-clean the tool exists to prevent.
+func TestHuntSummaryNamesSkippedTests(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: runs real go test")
+	}
+	dir := shortPkg(t, map[string]string{"a_test.go": `package audit
+
+import "testing"
+
+func TestOK(t *testing.T) {}
+
+func TestNeverRuns(t *testing.T) {
+	t.Skip("needs a service this machine does not have")
+}
+`})
+	code, out, errOut := clitest.Run("hunt", dir, "-capsule-dir", filepath.Join(t.TempDir(), "capsules"))
+	if code != domain.ExitOK {
+		t.Fatalf("code = %d, want 0: %s", code, errOut)
+	}
+	for _, want := range []string{
+		"skipped, did not run under these flags: 1 test(s)",
+		":TestNeverRuns",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("clean summary is missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, ":TestOK") {
+		t.Errorf("a test that ran is listed as skipped:\n%s", out)
+	}
+}
+
 // In a mixed package the skipping test must be reported on its own and must not
 // hide the cost of the tests that do run.
 func TestHuntReportsTheSkippedTestSeparately(t *testing.T) {
