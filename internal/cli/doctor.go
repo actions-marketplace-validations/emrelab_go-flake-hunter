@@ -78,7 +78,10 @@ func doctorCmd(ctx context.Context, args []string, out IO) error {
 		}
 		dirs, err := gotest.ExpandPatterns(ctx, pkgs)
 		if err != nil {
-			add("Packages", "FAIL", err.Error())
+			// "matched no test packages" is most often a directory whose tests
+			// live in subpackages: `doctor .` then looks broken while the
+			// checkout is fine. Name the fix, after the cause is trimmed.
+			add("Packages", "FAIL", trimCause(err.Error())+" — try \"./...\" to include subdirectories")
 		} else {
 			add("Packages", "OK", fmt.Sprintf("%d test package directories resolved (tests not run)", len(dirs)))
 			for _, dir := range dirs {
