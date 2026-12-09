@@ -458,7 +458,19 @@ func portablePath(cwd, p string) string {
 // so a capsule recorded there reproduces on Linux and macOS. On Unix this is
 // identity — a backslash is a legal filename character and filepath.ToSlash
 // leaves it alone.
-func portableSlash(p string) string { return filepath.ToSlash(p) }
+//
+// An absolute path is returned untouched. It names one machine's filesystem, so
+// there is no portable spelling to produce; rewriting its separators bought no
+// portability and broke the stronger invariant the store relies on — that a
+// capsule's command names exactly the path the store wrote, which on Windows is
+// spelled with backslashes. Caught by the Windows CI job on
+// TestAuditC6_PrintedReplayRunsFromCleanCheckout.
+func portableSlash(p string) string {
+	if filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.ToSlash(p)
+}
 
 // polluterRel is the --polluter-pkg directory in the same run-relative form
 // relDir produces; empty when the cross-binary engine (#6) was not enabled.

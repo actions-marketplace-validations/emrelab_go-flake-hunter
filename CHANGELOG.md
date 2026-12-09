@@ -36,10 +36,14 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 - **The jamf-cli recording's file links resolve**: its capsule keeps the
   pre-rename `fs_` prefix (the transcripts are evidence and stay untouched), but
   the README linked a `gfh_` file that does not exist.
-- **A capsule path recorded on Windows replays elsewhere**: `relDir`,
-  `polluterRelDir` and the reproduce command now use forward slashes, which the
-  go tool, the shell and this CLI all accept. A capsule produced on Windows used
-  to carry `sub\pkg`, which Linux and macOS read as one literal directory name.
+- **A relative capsule path recorded on Windows replays elsewhere**: the
+  relative forms of `relDir`, `polluterRelDir` and the reproduce command now use
+  forward slashes, which the go tool, the shell and this CLI all accept. A
+  capsule produced on Windows used to carry `sub\pkg`, which Linux and macOS read
+  as one literal directory name. An absolute path keeps its native separators:
+  it names one machine's filesystem, so it has no portable spelling, and
+  rewriting it broke the invariant that the reproduce command names exactly the
+  path the store wrote.
 - **Two Action invocations in one job no longer share a file**: the report and
   SARIF paths were fixed names under `$RUNNER_TEMP`, so a matrix or a workflow
   that used the action twice overwrote the first run's report, and the summary
