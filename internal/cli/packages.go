@@ -109,6 +109,10 @@ func (s *scanner) packages(ctx context.Context, dirs []string, jobs int) error {
 		s.ids = append(s.ids, r.child.ids...)
 		s.collected = append(s.collected, r.child.collected...)
 		s.results = append(s.results, r.child.results...)
+		// Skipped tests are part of the verdict: the worker measured them, and
+		// dropping the list here made the text summary say "flake not found"
+		// without naming a test that never ran.
+		s.skippedTests = append(s.skippedTests, r.child.skippedTests...)
 		s.broken = s.broken || r.child.broken
 		s.scanned += r.child.scanned
 		for _, name := range r.child.tallyOrder {

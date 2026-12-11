@@ -18,6 +18,23 @@ import (
 // Version is filled at build time via -ldflags.
 var Version = "dev"
 
+// ResolveVersion picks the version the binary reports. The linker stamp wins:
+// a release build names its own identity through -ldflags. When it is absent —
+// `go install pkg@vX` cannot pass -ldflags — the module version Go records in
+// the build info is the only source, and "dev" is the last resort for a plain
+// local build. The module's leading "v" is dropped to match the reporting
+// contract (`go-flake-hunter 0.5.0`); pre-release and pseudo-version suffixes
+// stay intact.
+func ResolveVersion(stamped, moduleVersion string) string {
+	if stamped != "" && stamped != "dev" {
+		return stamped
+	}
+	if moduleVersion == "" || moduleVersion == "(devel)" {
+		return "dev"
+	}
+	return strings.TrimPrefix(moduleVersion, "v")
+}
+
 // IO are the streams the command writes to.
 type IO struct {
 	Stdout io.Writer

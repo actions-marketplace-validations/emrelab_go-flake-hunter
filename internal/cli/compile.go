@@ -65,8 +65,17 @@ func compileCmd(ctx context.Context, args []string, out IO) error {
 		return err
 	}
 
+	// The capsule keeps the directory its hunt recorded: that string is the
+	// command a reader of the capsule can run from the checkout. Rendering
+	// happens against the directory as THIS invocation sees it, so a committed
+	// regression test never carries the absolute path of the machine that
+	// generated it (domain.Target.RelDir is documented as user-typed).
+	displayDir := relativeToCwd(pkgDir)
+	display := c
+	display.Target.RelDir = displayDir
+
 	if c.Witness.CrossClause {
-		return domain.Wrap(domain.ErrUnsupportedTest, "tests in different package clauses cannot be called from one generated file; reproduce with: %s", reproCommand(c, store.Path(id), pkgDir, ""))
+		return domain.Wrap(domain.ErrUnsupportedTest, "tests in different package clauses cannot be called from one generated file; reproduce with: %s", reproCommand(c, store.Path(id), displayDir, ""))
 	}
 
 	// A cross-binary witness (#6) cannot become a single regression test file:
@@ -76,10 +85,8 @@ func compileCmd(ctx context.Context, args []string, out IO) error {
 	if c.Witness.CrossBinary {
 		return domain.Wrap(domain.ErrUnsupportedTest,
 			"this witness spans two test binaries and cannot be a regression test file; it reproduces with: %s",
-			reproCommand(c, store.Path(id), pkgDir, ""))
+			reproCommand(c, store.Path(id), displayDir, ""))
 	}
-
-	c.Target.RelDir = pkgDir
 
 	// Clause determines which test package the generated test belongs to.
 	files, err := gotest.PackageFiles(ctx, pkgDir, c.Witness.Flags.Tags)
@@ -96,12 +103,12 @@ func compileCmd(ctx context.Context, args []string, out IO) error {
 	}
 
 	if dryRun && !print {
-		if _, err := compile.Render(c, clause); err != nil {
+		if _, err := compile.Render(display, clause); err != nil {
 			return err
 		}
 	}
 	if print {
-		src, err := compile.Render(c, clause)
+		src, err := compile.Render(display, clause)
 		if err != nil {
 			return err
 		}
@@ -112,12 +119,13 @@ func compileCmd(ctx context.Context, args []string, out IO) error {
 	}
 
 	if dryRun {
-		_, _ = fmt.Fprintf(out.Stdout, "will write: %s\n", filepath.Join(pkgDir, compile.OutputName(pkgDir, sourceFile(pkgDir, c.Witness.Victim.Name), c.Witness.Victim.Name)))
-		_, _ = fmt.Fprintf(out.Stdout, "command   : %s\n", compile.CommandLine(c))
+		cwd, _ := os.Getwd()
+		_, _ = fmt.Fprintf(out.Stdout, "will write: %s\n", tuiDisplayPaths(filepath.Join(pkgDir, compile.OutputName(pkgDir, sourceFile(pkgDir, c.Witness.Victim.Name), c.Witness.Victim.Name)), cwd))
+		_, _ = fmt.Fprintf(out.Stdout, "command   : %s\n", tuiDisplayPaths(compile.CommandLine(display), cwd))
 		return nil
 	}
 
-	path, err := compile.Write(c, clause, compile.Options{
+	path, err := compile.Write(display, clause, compile.Options{
 		Dir:            pkgDir,
 		SourceFile:     sourceFile(pkgDir, c.Witness.Victim.Name),
 		Write:          true,
@@ -127,8 +135,9 @@ func compileCmd(ctx context.Context, args []string, out IO) error {
 		return err
 	}
 
-	_, _ = fmt.Fprintf(out.Stdout, "regression test written: %s\n", path)
-	_, _ = fmt.Fprintf(out.Stdout, "run              : %s\n", compile.CommandLine(c))
+	cwd, _ := os.Getwd()
+	_, _ = fmt.Fprintf(out.Stdout, "regression test written: %s\n", tuiDisplayPaths(path, cwd))
+	_, _ = fmt.Fprintf(out.Stdout, "run              : %s\n", tuiDisplayPaths(compile.CommandLine(display), cwd))
 
 	if verify {
 		st, verr := verifyCompiled(ctx, &gotest.Exec{}, pkgDir, c, out)
@@ -148,7 +157,7 @@ func compileCmd(ctx context.Context, args []string, out IO) error {
 
 	if c.Kind == domain.KindEnv {
 		_, _ = fmt.Fprintf(out.Stdout, "\nNote: the test turns RED when the env value is given (the value is not stored in the capsule):\n")
-		_, _ = fmt.Fprintf(out.Stdout, "     %s\n", compile.CommandLine(c))
+		_, _ = fmt.Fprintf(out.Stdout, "     %s\n", compile.CommandLine(display))
 	} else {
 		_, _ = fmt.Fprintf(out.Stdout, "\nNote: the test will be RED right now (the flake is not fixed yet).\n")
 		_, _ = fmt.Fprintf(out.Stdout, "     After the fix it turns green and guards the regression permanently.\n")
@@ -249,17 +258,10 @@ func verifyCompiled(ctx context.Context, r gotest.Runner, dir string, c domain.C
 			Parallel: 1,
 			Tags:     c.Witness.Flags.Tags,
 			Short:    c.Witness.Flags.Short,
+			Race:     c.Witness.Flags.Race,
 		}
-		res, err := r.Run(ctx, iso)
-		if err != nil {
+		if err := requireIsolatedPass(ctx, r, iso, c.Witness.Victim.Name); err != nil {
 			return "", err
-		}
-		if res.BuildFailed {
-			return "", domain.Wrap(domain.ErrBuildFailed, "the package does not build: %s", firstBuildLine(res.BuildOutput))
-		}
-		if res.Failed(c.Witness.Victim.Name) {
-			return "", domain.Wrap(domain.ErrNotReproducible,
-				"%s fails in isolation; the artifact would attribute an unrelated failure", c.Witness.Victim.Name)
 		}
 	}
 	res, err := r.Run(ctx, compile.VerifySpec(c, dir))
@@ -359,6 +361,23 @@ func pkgOrDefault(pkg, fallback string) string {
 		return pkg
 	}
 	return fallback
+}
+
+// relativeToCwd renders dir the way the user's shell sees it from the current
+// working directory. A failure keeps the absolute path: a wrong relative path
+// would point at a different package, while an absolute one is merely verbose.
+// The result uses forward slashes, because it is written into a generated file
+// that may be committed from Windows and read anywhere.
+func relativeToCwd(dir string) string {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return dir
+	}
+	rel, err := filepath.Rel(cwd, dir)
+	if err != nil || rel == "" {
+		return dir
+	}
+	return filepath.ToSlash(rel)
 }
 
 // resolveTargetDir uses only checkout roots and directories selected by the operator.

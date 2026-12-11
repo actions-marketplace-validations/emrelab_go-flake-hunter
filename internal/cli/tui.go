@@ -443,7 +443,7 @@ func (m *tuiApp) key(k tuiKey) bool {
 		m.notice = "Stopping safely..."
 		return false
 	}
-	if (m.page == 1 && m.detail) || m.page == 2 {
+	if (m.page == 1 && m.detail) || (m.page == 2 && m.previewView) {
 		if k.name == "left" {
 			m.horizontal = max(0, m.horizontal-8)
 		}
@@ -520,7 +520,7 @@ func (m *tuiApp) key(k tuiKey) bool {
 			if m.previewView {
 				m.scroll = 0
 			} else {
-				m.scroll = 201
+				m.scroll = int(^uint(0) >> 1)
 			}
 		}
 	case 3:

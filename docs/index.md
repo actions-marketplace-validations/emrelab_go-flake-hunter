@@ -8,12 +8,14 @@ Reproduce a flaky Go test in 30 seconds instead of 30 minutes, shrink it to the
 smallest polluter→victim witness, and leave a permanent regression test behind.
 
 ```sh
-go install github.com/emrelab/go-flake-hunter/cmd/go-flake-hunter@v0.4.0
+go install github.com/emrelab/go-flake-hunter/cmd/go-flake-hunter@v0.5.2
 ```
 
 | Where to go | What is there |
 |---|---|
-| [GitHub repository](https://github.com/emrelab/go-flake-hunter) | install, the first 5 minutes, every command and exit code |
+| [GitHub repository](https://github.com/emrelab/go-flake-hunter) | installation and quick start |
+| [Command reference](REFERENCE.md) | commands, flags, exit codes and CI behavior |
+| [Interactive terminal](TUI.md) | TUI workflow, controls and terminal requirements |
 | [Marketplace listing](https://github.com/marketplace/actions/go-flake-hunter) | the GitHub Action, same name as the repository |
 | [Architecture](ARCHITECTURE.md) | package boundaries, algorithms, Go-specific traps |
 | [CI reproduction recipe](CI-REPRO.md) | turn a red `go test -json` log into a PR comment |

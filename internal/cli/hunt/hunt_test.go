@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/emrelab/go-flake-hunter/internal/capsule"
 	"github.com/emrelab/go-flake-hunter/internal/cli"
 	"github.com/emrelab/go-flake-hunter/internal/clitest"
 	"github.com/emrelab/go-flake-hunter/internal/domain"
@@ -51,6 +52,50 @@ func TestHuntEndToEnd(t *testing.T) {
 	entries2, _ := os.ReadDir(store)
 	if len(entries2) != 1 {
 		t.Fatalf("must be idempotent: %d files", len(entries2))
+	}
+}
+
+// The capsule is committed and shared: its reproduce command must work from
+// any checkout, so every path in it is relative to the invocation directory.
+// The fields were already relative (target.relDir, target.polluterRelDir) while
+// the derived command still embedded absolute paths.
+func TestCapsuleReproCommandIsRelative(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+	dir := clitest.FixtureDir(t, "order-basic")
+	// The store lives inside the checkout, which is where a capsule that gets
+	// committed comes from. A store outside the invocation tree keeps absolute
+	// paths on purpose: "../.." is no more portable than "/tmp/...".
+	store := filepath.Join(dir, domain.CapsuleDir)
+	// Invoke from the fixture's parent so the recorded directory is a relative
+	// one, the shape a shared capsule has to survive.
+	parent := filepath.Dir(dir)
+	t.Chdir(parent)
+
+	if code, _, errOut := clitest.Run("hunt", filepath.Base(dir), "-capsule-dir", store); code != domain.ExitOK {
+		t.Fatalf("hunt code=%d %s", code, errOut)
+	}
+	entries, err := os.ReadDir(store)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("capsules=%v err=%v", entries, err)
+	}
+	id := strings.TrimSuffix(entries[0].Name(), ".json")
+	c, err := capsule.NewStore(store).Read(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Target.RelDir; got != filepath.Base(dir) {
+		t.Errorf("target.relDir = %q, want %q", got, filepath.Base(dir))
+	}
+	if strings.Contains(c.Repro.Command, parent) || strings.Contains(c.Repro.Command, dir) {
+		t.Errorf("reproduce command carries an absolute path:\n%s", c.Repro.Command)
+	}
+	// A capsule recorded on Windows must replay on Linux and macOS, which do
+	// not read "\" as a separator. On Unix this assertion is free (a backslash
+	// is a legal filename character); it bites on the Windows CI job.
+	if strings.ContainsRune(c.Target.RelDir, '\\') || strings.ContainsRune(c.Repro.Command, '\\') {
+		t.Errorf("capsule paths use Windows separators: relDir=%q command=%q", c.Target.RelDir, c.Repro.Command)
 	}
 }
 
@@ -307,5 +352,40 @@ func TestHuntSARIFSideFileCarriesThePartialCapsule(t *testing.T) {
 	}
 	if len(doc.Runs) != 1 || len(doc.Runs[0].Results) != 1 {
 		t.Errorf("expected the partial capsule as one result, got %+v", doc.Runs)
+	}
+}
+
+// --format=sarif is a run format, and --sarif keeps its promise "for any
+// format". Together they used to write stdout only and exit 0: the flag
+// silently did nothing.
+func TestHuntSARIFFormatWritesTheSideFile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+	dir := clitest.FixtureDir(t, "clean")
+	side := filepath.Join(t.TempDir(), "go-flake-hunter.sarif")
+	code, out, errOut := clitest.Run("hunt", dir, "--format=sarif", "--sarif", side,
+		"-capsule-dir", filepath.Join(t.TempDir(), "c"))
+	if code != domain.ExitOK {
+		t.Fatalf("code = %d, want 0: %s", code, errOut)
+	}
+	data, err := os.ReadFile(side)
+	if err != nil {
+		t.Fatalf("--format=sarif wrote no side file: %v", err)
+	}
+	for name, doc := range map[string][]byte{"stdout": []byte(out), "side": data} {
+		var parsed struct {
+			Version string `json:"version"`
+			Runs    []any  `json:"runs"`
+		}
+		if err := json.Unmarshal(doc, &parsed); err != nil {
+			t.Fatalf("%s is not JSON: %v\n%s", name, err, doc)
+		}
+		if parsed.Version != "2.1.0" || len(parsed.Runs) != 1 {
+			t.Errorf("%s is not one SARIF 2.1.0 run: %s", name, doc)
+		}
+	}
+	if !bytes.Equal([]byte(out), data) {
+		t.Error("stdout and the side file carry different documents")
 	}
 }

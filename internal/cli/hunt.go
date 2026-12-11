@@ -138,7 +138,11 @@ type scanner struct {
 	// A verdict that silently drops a third of the repository is the false
 	// clean this project exists to prevent, so the summary has to carry them.
 	skipped []string
-	cwd     string
+	// skippedTests names the tests that did not run under the scan's flags
+	// (t.Skip). They are not incomplete and not flakes: the report says so
+	// instead of hiding them behind "no flake".
+	skippedTests []string
+	cwd          string
 	// scanned counts the tests this run examined; the clean-scan summary is
 	// one line per probe, so the count has to come from here, not from the
 	// per-test blocks that no longer print (B13).
@@ -259,6 +263,12 @@ func (s *scanner) writeCleanSummary(w io.Writer, packages int) {
 			_, _ = fmt.Fprintf(w, "    %s\n", sk)
 		}
 	}
+	if len(s.skippedTests) > 0 {
+		_, _ = fmt.Fprintf(w, "  skipped, did not run under these flags: %d test(s)\n", len(s.skippedTests))
+		for _, name := range s.skippedTests {
+			_, _ = fmt.Fprintf(w, "    %s\n", name)
+		}
+	}
 }
 
 // emit renders or collects one capsule.
@@ -272,6 +282,9 @@ func (s *scanner) emit(c domain.Capsule) error {
 	if s.o.format == "json" || s.o.format == "sarif" {
 		return nil
 	}
+	// Keep stored and machine-readable capsules unchanged; shorten only the
+	// command shown in a human-readable report.
+	c.Repro.Command = tuiDisplayPaths(c.Repro.Command, s.cwd)
 	return writeCapsule(s.out, s.o.format, c)
 }
 
@@ -289,17 +302,120 @@ func (s *scanner) flush() error {
 			return err
 		}
 	}
-	if s.o.sarifPath != "" && s.o.format != "sarif" {
-		f, err := os.Create(s.o.sarifPath)
+	// --sarif is a side document "for any format", including --format=sarif:
+	// skipping it there left the flag silently doing nothing while the run
+	// exited 0.
+	if s.o.sarifPath != "" {
+		return writeSARIFSideFile(s.o.sarifPath, s.collected)
+	}
+	return nil
+}
+
+// writeSARIFSideFile replaces path atomically. A failed write must not leave a
+// half document where the consumer expects one, nor destroy the last good one;
+// a reader never observes a partial file. Same contract as the generated
+// regression test (GFH-14).
+func writeSARIFSideFile(path string, flakes []domain.Capsule) error {
+	target, previous, err := sarifTarget(path)
+	if err != nil {
+		return fmt.Errorf("sarif file: %w", err)
+	}
+	// A private staging directory lets OpenFile apply the real process umask
+	// at creation without exposing an incomplete document.
+	stage, err := os.MkdirTemp(filepath.Dir(target), ".sarif-*")
+	if err != nil {
+		return fmt.Errorf("sarif file: %w", err)
+	}
+	defer func() { _ = os.Remove(stage) }()
+	// Even a mask that removes owner permissions must allow private staging.
+	if err := os.Chmod(stage, 0o700); err != nil {
+		return fmt.Errorf("sarif file: %w", err)
+	}
+	tmp := filepath.Join(stage, "report")
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	if err != nil {
+		return fmt.Errorf("sarif file: %w", err)
+	}
+	defer func() { _ = os.Remove(tmp) }()
+	writeErr := report.SARIF(f, flakes, Version)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		return fmt.Errorf("sarif file: %w", err)
+	}
+
+	// Another writer may have published a complete regular document here.
+	// Honor its current permissions and keep the last successful rename.
+	current, info, err := sarifTarget(path)
+	if err != nil {
+		return fmt.Errorf("sarif file: %w", err)
+	}
+	if current != target || (previous != nil && info == nil) {
+		return fmt.Errorf("sarif file: target changed during write")
+	}
+	if info != nil {
+		// Rename itself checks only directory permissions.
+		existing, err := openExisting(target)
 		if err != nil {
 			return fmt.Errorf("sarif file: %w", err)
 		}
-		// A close failure after a successful write is not actionable: the
-		// SARIF document already reached the file. Say so instead of hiding it.
-		defer func() { _ = f.Close() }()
-		return report.SARIF(f, s.collected, Version)
+		st, statErr := existing.Stat()
+		if err := errors.Join(statErr, existing.Close()); err != nil {
+			return fmt.Errorf("sarif file: %w", err)
+		}
+		if !st.Mode().IsRegular() {
+			return fmt.Errorf("sarif file: target changed during write")
+		}
+		if err := os.Chmod(tmp, st.Mode().Perm()); err != nil {
+			return fmt.Errorf("sarif file: %w", err)
+		}
+	}
+	// A replace, not a write: the new document appears only through a completed
+	// rename, so a failed attempt never exposes a partial file. On Windows a
+	// concurrent reader makes that rename fail (see replacePublish); elsewhere it
+	// is the same single os.Rename.
+	if err := replacePublish(tmp, target); err != nil {
+		return fmt.Errorf("sarif file: %w", err)
 	}
 	return nil
+}
+
+// Resolve each existing parent before interpreting a relative link (including
+// '..'). The last component may be missing, just as it can be with os.Create.
+func sarifTarget(path string) (string, os.FileInfo, error) {
+	for range 40 {
+		dir, name := filepath.Split(path)
+		if name == "" || name == "." || name == ".." {
+			return "", nil, fmt.Errorf("expected a file at %q", path)
+		}
+		if dir == "" {
+			dir = "."
+		}
+		parent, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return "", nil, err
+		}
+		target := filepath.Join(parent, name)
+		info, err := os.Lstat(target)
+		if os.IsNotExist(err) {
+			return target, nil, nil
+		}
+		if err != nil {
+			return "", nil, err
+		}
+		if info.Mode().IsRegular() {
+			return target, info, nil
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			return "", nil, fmt.Errorf("expected a regular file at %q", target)
+		}
+		path, err = os.Readlink(target)
+		if err != nil {
+			return "", nil, err
+		}
+		if !filepath.IsAbs(path) {
+			path = parent + string(os.PathSeparator) + path
+		}
+	}
+	return "", nil, fmt.Errorf("too many symbolic links at %q", path)
 }
 
 // relDir is the package path as a command printed in the capsule can use it:
@@ -307,7 +423,7 @@ func (s *scanner) flush() error {
 // absolute path, so a capsule committed to a PR carried /Users/<name>/... and
 // the reproduce command only worked on the machine that produced it.
 func (s *scanner) relDir(dir string) string {
-	if s.cwd == "" {
+	if dir == "" || s.cwd == "" {
 		return dir
 	}
 	rel, err := filepath.Rel(s.cwd, dir)
@@ -317,6 +433,43 @@ func (s *scanner) relDir(dir string) string {
 	// A directory outside ("../other/repo") is no more portable than an
 	// absolute path; relative to cwd always produces the right command.
 	return rel
+}
+
+// portablePath renders p for a command that ships inside an artifact (a capsule
+// committed to a repository). Inside the invocation tree the relative form is
+// portable; outside it, a chain of ".." is only harder to read, so the absolute
+// path stays.
+func portablePath(cwd, p string) string {
+	if p == "" || cwd == "" {
+		return p
+	}
+	rel, err := filepath.Rel(cwd, p)
+	if err != nil || rel == "" {
+		return p
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return p
+	}
+	return portableSlash(rel)
+}
+
+// portableSlash makes a path safe to store in a capsule. Windows separators
+// become forward slashes, which the go tool, the shell and this tool all accept,
+// so a capsule recorded there reproduces on Linux and macOS. On Unix this is
+// identity — a backslash is a legal filename character and filepath.ToSlash
+// leaves it alone.
+//
+// An absolute path is returned untouched. It names one machine's filesystem, so
+// there is no portable spelling to produce; rewriting its separators bought no
+// portability and broke the stronger invariant the store relies on — that a
+// capsule's command names exactly the path the store wrote, which on Windows is
+// spelled with backslashes. Caught by the Windows CI job on
+// TestAuditC6_PrintedReplayRunsFromCleanCheckout.
+func portableSlash(p string) string {
+	if filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.ToSlash(p)
 }
 
 // polluterRel is the --polluter-pkg directory in the same run-relative form
@@ -357,7 +510,7 @@ func (s *scanner) pkg(ctx context.Context, pkgArg string) error {
 		return domain.Wrap(domain.ErrInternal, "could not acquire lock: %v", lerr)
 	}
 	if removed, err := cleanupWitnesses(dir); err == nil && len(removed) > 0 && s.o.verbose {
-		_, _ = fmt.Fprintf(s.out.Stderr, "cleaned: %s\n", strings.Join(removed, ", "))
+		_, _ = fmt.Fprintf(s.out.Stderr, "cleaned: %s\n", tuiDisplayPaths(strings.Join(removed, ", "), s.cwd))
 	}
 
 	tests, err := s.runner.Discover(lockCtx, dir)
@@ -372,7 +525,7 @@ func (s *scanner) pkg(ctx context.Context, pkgArg string) error {
 		}
 	}
 	if len(tests) == 0 {
-		_, _ = fmt.Fprintf(s.out.Stderr, "%s: no tests found\n", pkgArg)
+		_, _ = fmt.Fprintf(s.out.Stderr, "%s: no tests found\n", tuiDisplayPaths(pkgArg, s.cwd))
 		return nil
 	}
 
@@ -387,12 +540,15 @@ func (s *scanner) pkg(ctx context.Context, pkgArg string) error {
 	}
 
 	if len(pkgFacts.ExternalDependencies) > 0 {
-		_, _ = fmt.Fprintf(s.out.Stderr, "%s: external dependencies (static, package-wide): %s; clock/network/database control is outside go-flake-hunter; reproduction probes still run\n", pkgArg, strings.Join(pkgFacts.ExternalDependencies, "; "))
+		_, _ = fmt.Fprintf(s.out.Stderr, "%s: external dependencies (static, package-wide): %s; clock/network/database control is outside go-flake-hunter; reproduction probes still run\n", tuiDisplayPaths(pkgArg, s.cwd), strings.Join(pkgFacts.ExternalDependencies, "; "))
 	}
 	for _, t := range tests {
 		s.scanned++
 		res, err := s.registry.Run(ctx, probe.Target{Test: t, Dir: dir, Facts: pkgFacts, Progress: func(phase string) { s.progress.update(relDir, phase+" / "+t.Name) }}, s.runner)
 		s.noteAttempts(res)
+		// stopCause is set when the scan must stop but a measured candidate is
+		// written first; the capsule is emitted on the normal path below.
+		var stopCause error
 		switch {
 		case errors.Is(err, domain.ErrBrokenTest):
 			s.broken = true
@@ -412,6 +568,14 @@ func (s *scanner) pkg(ctx context.Context, pkgArg string) error {
 			return err
 		case errors.Is(err, domain.ErrNotReproducible) && res != nil && res.Suspected != nil:
 			res.Witness = res.Suspected
+		case errors.Is(err, domain.ErrTestSkipped):
+			// The test does not run under these flags (typically --short): no
+			// hypothesis can observe it, so it is a verdict about the test, not
+			// an unfinished scan. Its one observation run is already counted.
+			s.results = append(s.results, domain.PackageResult{Package: t.Package, Test: t.Name, Status: domain.RunSkipped})
+			s.skippedTests = append(s.skippedTests, t.Package+":"+t.Name)
+			_, _ = fmt.Fprintf(s.out.Stderr, "%s:%s: skipped (did not run under these flags)\n", t.Package, t.Name)
+			continue
 		case errors.Is(err, probe.ErrNotReproduced):
 			// Always write: "no flake" alone hides the difference between
 			// "nothing is wrong" and "this probe cannot see this class".
@@ -423,6 +587,15 @@ func (s *scanner) pkg(ctx context.Context, pkgArg string) error {
 			}
 			continue
 		case stopped(ctx, err):
+			// A budget/cancel stop does not erase what was already measured: a
+			// 2/3 candidate is real evidence. Write it as suspected (never
+			// confirmed), then let the stop decide the exit code. With no
+			// candidate the old behaviour stands: an empty partial capsule.
+			if res != nil && res.Suspected != nil {
+				res.Witness = res.Suspected
+				stopCause = err
+				break
+			}
 			// Budget/cancel: not finding the thing is not an answer, it is an
 			// interruption. A partial capsule is written and the exit code says so.
 			return s.writePartial(ctx, t, dir, relDir, res, err)
@@ -462,9 +635,23 @@ func (s *scanner) pkg(ctx context.Context, pkgArg string) error {
 		if c.Status == domain.StatusSuspected {
 			s.suspected++
 			c.Note = "partial reproduction; not confirmed and excluded from the CI flake gate and baseline"
+			if stopCause != nil {
+				// Both facts matter: the evidence is real, and the scan did not
+				// finish. Neither one replaces the other.
+				c.Note = fmt.Sprintf("partial reproduction; not confirmed and excluded from the CI flake gate and baseline (scan stopped: %s)",
+					partialNote(stopCause, s.o))
+			}
 		}
 		store := capsule.NewStore(capsuleDir(s.o.dir, dir))
-		c.Repro.Command = reproCommand(c, store.Path(c.ID), dir, s.o.polluterDir)
+		// Everything the command names is rendered relative to the invocation
+		// directory: a capsule is committed and shared, so an absolute path
+		// from the machine that produced it is not a reproduce command for
+		// anyone else. A path outside the invocation tree stays absolute — a
+		// chain of ".." is no more portable, only harder to read.
+		c.Repro.Command = reproCommand(c,
+			portablePath(s.cwd, store.Path(c.ID)),
+			portablePath(s.cwd, dir),
+			portablePath(s.cwd, s.o.polluterDir))
 		path, err := store.Write(c)
 		if err != nil {
 			return err
@@ -490,11 +677,14 @@ func (s *scanner) pkg(ctx context.Context, pkgArg string) error {
 		if err := s.emit(c); err != nil {
 			return err
 		}
+		if stopCause != nil {
+			return stopCause
+		}
 		if (s.o.format == "" || s.o.format == "text") && c.Status == domain.StatusConfirmed && !c.Witness.CrossBinary && !c.Witness.CrossClause {
-			_, _ = fmt.Fprintf(s.out.Stdout, "\n  next: go-flake-hunter compile %s --pkg %s --verify\n", quoteArg(path), quoteArg(dir))
+			_, _ = fmt.Fprintf(s.out.Stdout, "\n  next: go-flake-hunter compile %s --pkg %s --verify\n", quoteArg(tuiDisplayPaths(path, s.cwd)), quoteArg(tuiDisplayPaths(dir, s.cwd)))
 		}
 		if s.o.verbose {
-			_, _ = fmt.Fprintf(s.out.Stderr, "\n  written: %s\n", path)
+			_, _ = fmt.Fprintf(s.out.Stderr, "\n  written: %s\n", tuiDisplayPaths(path, s.cwd))
 		}
 	}
 	return nil
@@ -691,6 +881,12 @@ func hunt(ctx context.Context, args []string, out IO) error {
 			for _, skipped := range s.skipped {
 				_, _ = fmt.Fprintf(out.Stdout, "  incomplete: %s\n", skipped)
 			}
+			if len(s.skippedTests) > 0 {
+				_, _ = fmt.Fprintf(out.Stdout, "  skipped, did not run under these flags: %d test(s)\n", len(s.skippedTests))
+				for _, name := range s.skippedTests {
+					_, _ = fmt.Fprintf(out.Stdout, "    %s\n", name)
+				}
+			}
 		}
 	}
 	// The gate speaks first: a run that found a flake has something to act on
@@ -789,7 +985,7 @@ func (s *scanner) writePartial(ctx context.Context, t domain.TestID, dir, relDir
 		}
 		return cause
 	}
-	if err := report.Partial(s.out.Stdout, c, infos, path, partialHint(cause)); err != nil {
+	if err := report.Partial(s.out.Stdout, c, infos, tuiDisplayPaths(path, s.cwd), partialHint(cause)); err != nil {
 		return err
 	}
 	// Keep the error: the exit code (4 / 130) comes from here.
@@ -820,7 +1016,7 @@ func partialHint(cause error) string {
 // buildPartialCapsule is the artifact of a hunt that produced no witness.
 func buildPartialCapsule(t domain.TestID, st repoState, relDir, note string) domain.Capsule {
 	base := baseCapsule(st)
-	target := domain.Target{Package: t.Package, RelDir: relDir, Victim: t.Name}
+	target := domain.Target{Package: t.Package, RelDir: portableSlash(relDir), Victim: t.Name}
 	c := base
 	c.Target = target
 	c.Status = domain.StatusPartial
@@ -872,13 +1068,13 @@ func attemptInfos(res *probe.Result) []report.AttemptInfo {
 // static evidence the AST scan can supply.
 func buildCapsule(w *domain.Witness, dir string, st repoState, f facts.PkgFacts, relDir, polluterRelDir string) domain.Capsule {
 	c := baseCapsule(st)
-	c.Target = domain.Target{Package: w.Victim.Package, RelDir: relDir, Victim: w.Victim.Name}
+	c.Target = domain.Target{Package: w.Victim.Package, RelDir: portableSlash(relDir), Victim: w.Victim.Name}
 	if pos, ok := f.TestPos[w.Victim.Name]; ok && pos.Line > 0 {
 		c.Target.VictimFile = filepath.Base(pos.File)
 		c.Target.VictimLine = pos.Line
 	}
 	if w.CrossBinary {
-		c.Target.PolluterRelDir = polluterRelDir
+		c.Target.PolluterRelDir = portableSlash(polluterRelDir)
 	}
 	c.Kind = w.Kind
 	c.Witness = domain.Witness{
@@ -948,9 +1144,12 @@ func stepsFor(w *domain.Witness) []domain.Step {
 }
 
 func reproCommand(c domain.Capsule, path, dir, polluterDir string) string {
-	command := "go-flake-hunter replay " + quoteArg(path) + " --pkg " + quoteArg(dir) + " -n 1"
+	// Forward slashes: the command is stored in a capsule that may be read on
+	// another OS, and every consumer here (go tool, shell, this CLI) accepts
+	// them. filepath.ToSlash is identity where the separator already is "/".
+	command := "go-flake-hunter replay " + quoteArg(portableSlash(path)) + " --pkg " + quoteArg(portableSlash(dir)) + " -n 1"
 	if c.Witness.CrossBinary && polluterDir != "" {
-		command += " --polluter-pkg " + quoteArg(polluterDir)
+		command += " --polluter-pkg " + quoteArg(portableSlash(polluterDir))
 	}
 	if c.Kind == domain.KindEnv && len(c.Witness.EnvDiff) > 0 {
 		command += " --env " + quoteArg(c.Witness.EnvDiff[0]+"="+policy.RedactionPlaceholder)

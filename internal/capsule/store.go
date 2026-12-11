@@ -117,7 +117,10 @@ func (s Store) Read(id string) (domain.Capsule, error) {
 		return c, err
 	}
 	if err := json.Unmarshal(data, &c); err != nil {
-		return c, fmt.Errorf("%w: capsule is corrupt (%s): %v", domain.ErrInternal, id, err)
+		// A truncated download, a merge conflict or a hand edit produces this:
+		// a usage error the user can act on, not an internal one. The class
+		// check below states the same rule.
+		return c, fmt.Errorf("%w: capsule is corrupt (%s): %v", domain.ErrUsage, id, err)
 	}
 	if err := checkSchema(c); err != nil {
 		return c, err

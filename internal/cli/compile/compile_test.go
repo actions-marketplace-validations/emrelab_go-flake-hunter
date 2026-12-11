@@ -141,6 +141,60 @@ func TestCompilePrintDryRunAndWriteTarget(t *testing.T) {
 	}
 }
 
+// The generated artifact and the capsule are both committed: neither may carry
+// the absolute path of the machine that produced them. The capsule keeps the
+// directory its hunt recorded; the generated "Reproduce" command is rendered
+// against the invocation's working directory, so it works from any checkout.
+func TestCompileKeepsCapsuleRelDirAndWritesRelativeCommand(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+	dir := clitest.FixtureDir(t, "order-basic")
+	t.Chdir(dir)
+	store := filepath.Join(t.TempDir(), "c")
+	if code, _, errOut := clitest.Run("hunt", dir, "-capsule-dir", store); code != domain.ExitOK {
+		t.Fatalf("hunt code=%d %s", code, errOut)
+	}
+	ids, err := capsule.NewStore(store).List()
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("capsules=%v err=%v", ids, err)
+	}
+	before, err := capsule.NewStore(store).Read(ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Target.RelDir != "." {
+		t.Fatalf("hunt recorded relDir %q, want %q", before.Target.RelDir, ".")
+	}
+
+	code, out, errOut := clitest.Run("compile", ids[0], "-capsule-dir", store, "--verify")
+	if code != domain.ExitOK {
+		t.Fatalf("compile --verify code=%d\n%s\n%s", code, out, errOut)
+	}
+
+	after, err := capsule.NewStore(store).Read(ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Target.RelDir != before.Target.RelDir {
+		t.Errorf("compile rewrote the capsule's relDir: %q -> %q", before.Target.RelDir, after.Target.RelDir)
+	}
+	if after.VerifyStatus != domain.VerifyVerified {
+		t.Errorf("verifyStatus = %q, want %q", after.VerifyStatus, domain.VerifyVerified)
+	}
+
+	src, err := os.ReadFile(filepath.Join(dir, after.Repro.GeneratedTest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(src), dir) {
+		t.Errorf("generated test carries the absolute checkout path %q:\n%s", dir, src)
+	}
+	if !strings.Contains(string(src), "go test . -tags goflakehunter") {
+		t.Errorf("generated test's reproduce command is not relative:\n%s", src)
+	}
+}
+
 // Positional directory: `compile <package>` and `ls .go-flake-hunter` output use the
 // same gate. With a directory argument the store is searched inside it.
 func TestCompilePositionalPackageDir(t *testing.T) {

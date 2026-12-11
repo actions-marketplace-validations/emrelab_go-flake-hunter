@@ -6,7 +6,113 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A committed capsule's reproduce command carries only paths a reader can
+  use**: `hunt` rendered `repro.command` with absolute paths while
+  `target.relDir` and `target.polluterRelDir` were already relative, so a
+  capsule shared from another machine reproduced nothing. Paths inside the
+  invocation tree are now relative; a path outside it stays absolute, because a
+  chain of `..` is no more portable, only harder to read.
+- **`compile` keeps the capsule's recorded directory**: the command assigned the
+  resolved package directory to `Target.RelDir`, so every `compile`/`compile
+  --verify` wrote a machine-specific absolute path into the committed regression
+  test's "Reproduce" header and into the stored capsule (whose id did not
+  change, so the evidence changed silently). The capsule keeps what its hunt
+  recorded; rendering uses the invocation directory.
+- **A clean scan names the tests that never ran**: the skipped-test list was
+  written on the package worker and dropped when the worker's result merged
+  into the scan, so the text summary said only "flake not found" for a package
+  whose tests all skipped. JSON output was already correct.
+- **A `TestMain` that dies before listing is a package failure, not a build
+  failure**: the package compiles and the test binary runs, so exit 6 ("package
+  does not build") sent the reader looking for a compiler error that is not
+  there. It now reports exit 7 with the package named, matching the exit-code
+  contract and `repro --from-json`'s existing split.
+- **A corrupt capsule is a usage error**: a truncated download, merge conflict
+  or hand edit was classified as an internal error — exit 2 with an "internal
+  error" sentence, which tells the user to file a bug for their own artifact.
+  The class check below it already stated the rule.
+- **The jamf-cli recording's file links resolve**: its capsule keeps the
+  pre-rename `fs_` prefix (the transcripts are evidence and stay untouched), but
+  the README linked a `gfh_` file that does not exist.
+- **A relative capsule path recorded on Windows replays elsewhere**: the
+  relative forms of `relDir`, `polluterRelDir` and the reproduce command now use
+  forward slashes, which the go tool, the shell and this CLI all accept. A
+  capsule produced on Windows used to carry `sub\pkg`, which Linux and macOS read
+  as one literal directory name. An absolute path keeps its native separators:
+  it names one machine's filesystem, so it has no portable spelling, and
+  rewriting it broke the invariant that the reproduce command names exactly the
+  path the store wrote.
+- **Two Action invocations in one job no longer share a file**: the report and
+  SARIF paths were fixed names under `$RUNNER_TEMP`, so a matrix or a workflow
+  that used the action twice overwrote the first run's report, and the summary
+  and upload steps published whichever file survived. Each invocation now writes
+  into its own directory and publishes the path as a step output; the SARIF file
+  also no longer collides with `--format sarif`'s own report name.
+- **`doctor` names the fix when a directory has no tests of its own**:
+  `doctor .` on a directory whose tests live in subpackages reported
+  "matched no test packages" and nothing else. It now suggests `./...`, which is
+  the pattern that actually covers the checkout.
+
 ### Changed
+
+- **`docs-drift` matches whole phrases**: the "no release exists" check looked
+  for the fragment "cut yet", which matched the middle of the Turkish word
+  "mevcut" and failed CI on a roadmap that never mentioned releases.
+- **Action metadata matches the product**: the Marketplace description claimed
+  a 1-minimal witness unconditionally (deterministic witnesses are 1-minimal;
+  probabilistic ones are the smallest set the search found — the limitation
+  every other surface states), `format` lists `sarif`, and a SARIF document is
+  no longer pasted into the job summary as raw JSON.
+- **`CONTRIBUTING` describes the CI matrix it has**: the race suite runs on all
+  three operating systems with Go 1.26 and 1.27, not 1.27 on Linux only.
+
+## [0.5.2] — 2026-12-06
+
+### Performance
+
+- Buffer small test JSON streams and decode larger streams as they arrive. Skip
+  normalization searches when their required characters are absent.
+- On an Apple M4, three paired high-output runs per mode measured 27% and 33%
+  lower paired median wall time with the compiled runner and Go driver,
+  respectively. Median peak RSS fell by 22% and 40%. One compiled pair was slower.
+  Five warm pairs of a 1,200-test clean scan had a paired median difference of
+  about 0%, and a single cold pair was 2% slower. The cause of earlier clean-scan
+  slowdowns remains unresolved.
+
+### Changed
+
+- Pin installation instructions and the generated GitHub Actions workflow to
+  v0.5.2.
+
+## [0.5.1] — 2026-12-05
+
+### Fixed
+- **`go install …@vX` reports the real version**: the linker stamp is empty on
+  that path (the Go command cannot pass `-ldflags`), so the binary called
+  itself `dev` while the module was v0.5.0 — in `version` output, in the SARIF
+  driver name and in every capsule's `tool.version`, which is the field a
+  shared capsule uses to say where its evidence came from. The version now
+  resolves as: explicit linker stamp, then the main module version Go records
+  in the build info, then `dev`. Pre-release and pseudo-version suffixes are
+  preserved (`v0.5.1-rc.1` → `0.5.1-rc.1`); `(devel)` and a missing build info
+  still report `dev`. Release binaries and the Action's prebuilt fast path are
+  unchanged: they pass `-ldflags` and the stamp still wins. A plain `go build`
+  in a tagged or committed checkout now reports what Go recorded
+  (the tag or a pseudo-version) instead of `dev`; `-buildvcs=false` still
+  yields `dev`.
+
+## [0.5.0] — 2026-12-04
+
+### Changed
+- **Minimality is claimed only where it is earned**: `search.Minimize` now
+  documents the contract per predicate. A deterministic predicate still yields a
+  1-minimal set (and never a global minimum); a probabilistic one yields "the
+  smallest set this search found and then observed reproducing N times", with no
+  minimality guarantee — re-verification bounds the reproduction claim, it does
+  not repair a reduction the search never took. The README, `docs/ARCHITECTURE.md`
+  and `domain.Witness` said otherwise.
 - **Go baseline**: module `go` directive moved from 1.24 to 1.26. Building from
   source now needs Go 1.26+; prebuilt binaries and `go install` under the
   default `GOTOOLCHAIN=auto` are unaffected. The floor for *target* repos stays
@@ -21,6 +127,52 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   `go tool` fallback the performance document claimed was gone.
 
 ### Fixed
+- **The Action reports the real flake count in every format**: `flakes` was read
+  out of the rendered report with a text pattern, and a SARIF document matched
+  none of them, so a scan with a confirmed flake reported `flakes=0` while the
+  gate correctly exited 1. It is now counted from the capsule store — the
+  format-independent record — with the documented contract (confirmed findings
+  only; suspected, partial and broken are reported but never counted) and a hard
+  error instead of a silent zero when a capsule cannot be read.
+- **The TUI summary states skipped tests**: it counted broken tests only, so a
+  package whose tests all skipped read as a clean scan. The line now names its
+  two units ("… findings; … broken, … skipped tests") and a conditional SKIP that
+  another hypothesis explained stays out of the skipped count.
+- **A measured order candidate survives a budget stop**: the order probe keeps
+  the strongest witness it has already observed (k/n reproduced) when a later
+  seed runs out of budget or the context is cancelled, the registry carries it
+  out with the stop, and the scanner writes it as a `suspected` capsule instead
+  of an empty `partial` one. The stop still decides the exit code (4/130) and
+  the capsule is never promoted to `confirmed`.
+- **GOFLAGS is parsed the way `go` parses it**: quoted whole-token forms
+  (`'-exec=/shim'`) are no longer invisible to the fast runner's safety check,
+  so a wrapper that the go command would apply is not silently skipped (measured:
+  a false confirmed env capsule). Unparseable or unreadable GOFLAGS falls back to
+  the `go test` path instead of guessing.
+- **GOFLAGS discovery honours cancellation**: `go env GOFLAGS` runs on the
+  caller's context, cancellation and deadlines keep their identity, and only a
+  successful read is memoized — a failed read is retried and never reported as
+  "no runtime flags".
+- **A package-level failure is not "no failing tests"**: `repro --from-json`
+  now reports a log whose TestMain (or suite harness) failed the package as
+  exit 7 (`package failed`), while named suspects from a mixed log are still
+  processed. Build failures keep exit 6.
+- **A SKIP no longer cancels the other hypotheses**: order and env run the
+  package at `-parallel=1` and parallel uses its own width, so a test that skips
+  at repeat's default parallelism can still fail under those conditions. The
+  registry records the skip per observation and reports `skipped` only when no
+  hypothesis measured a PASS or FAIL; a budget that cannot pay for the remaining
+  conditions is an incomplete scan (exit 4), never a clean one.
+- **Replay requires the polluter to have run**: a skipped polluter emits a
+  terminal event, which used to count as a completed round and turn a cross-
+  binary, cross-clause or same-package replay into `0/3 reproduced, 3/3
+  completed` (exit 3) — read by the generated CI gate as a fixed flake. A
+  skipped or missing required step is now an incomplete round (exit 7), and a
+  failed polluter stage is no longer reported as "not reproduced".
+- **Generated CI workflow**: hunt preserves its CLI exit code and publishes
+  capsules after a failing run. Report write failures return 10. Workflows
+  with a replay gate build one CLI from the consumer's pinned Go module for
+  both steps. A legacy CLI without a completion count still fails closed.
 - **SKIP is not PASS**: the repeat and env probes now require a measured PASS or
   FAIL on both sides of a comparison. A skip-then-fail sequence no longer
   confirms a repeat witness, and a value-dependent env flake that fails in

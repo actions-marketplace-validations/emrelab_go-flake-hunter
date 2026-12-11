@@ -212,6 +212,84 @@ func TestTUIViewsSanitizeAndHandleResize(t *testing.T) {
 	}
 }
 
+func TestTUIFindingAndPreviewContext(t *testing.T) {
+	m := tuiApp{width: 80, height: 24, page: 1}
+	if got := m.view(false); !strings.Contains(got, "No findings yet") {
+		t.Fatal("missing empty state")
+	}
+	m.filter = "missing"
+	if got := m.view(false); !strings.Contains(got, "No findings match this filter") {
+		t.Fatal("missing filtered empty state")
+	}
+	m.filter = ""
+	f := tuiFinding{capsule: domain.Capsule{Target: domain.Target{Victim: "TestVictim", Package: "example/pkg"}, Status: domain.StatusConfirmed, Kind: domain.KindOrder, Observation: domain.Observation{Runs: 3, Failures: 3}}}
+	m.findings = []tuiFinding{f}
+	got := m.view(false)
+	for _, want := range []string{"[CONFIRMED]", "3/3 failed", "› TestVictim"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q", want)
+		}
+	}
+	if got := m.view(true); !strings.Contains(got, tuiSelection+"m\x1b[2K") {
+		t.Fatal("selection does not clear the full row with its background")
+	}
+	m.page, m.previewView, m.preview, m.previewFinding = 2, true, "first\nsecond", f
+	got = m.view(false)
+	for _, want := range []string{"PREVIEW ONLY", "example/pkg", "horizontal offset 0", "   1 │ first", "   2 │ second"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("preview missing %q", want)
+		}
+	}
+}
+
+func TestTUIWorkspacePathsAreDisplayOnly(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "demo")
+	inside := filepath.Join(root, "pkg", "checkout_test.go")
+	outside := root + "-other" + string(filepath.Separator) + "file.go"
+	line := fmt.Sprintf("error: %s:12 and %s", inside, outside)
+	want := fmt.Sprintf("error: .%cpkg%ccheckout_test.go:12 and %s", filepath.Separator, filepath.Separator, outside)
+	if got := tuiDisplayPaths(line, root); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	m := tuiApp{root: root, width: 240, height: 24, page: 2, lastLogs: []string{line}}
+	if got := m.view(false); !strings.Contains(got, want) {
+		t.Fatalf("activity did not shorten path: %q", got)
+	}
+	if m.lastLogs[0] != line {
+		t.Fatal("display changed stored log")
+	}
+	m.previewView, m.preview = true, "// "+inside
+	if got := m.view(false); !strings.Contains(got, inside) {
+		t.Fatal("preview source was changed")
+	}
+}
+
+func TestTUIActivityWrapsDiagnosticsAndScrolls(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "demo")
+	path := filepath.Join(root, "cmd", "shop")
+	message := path + ": external dependencies (static, package-wide): network: net/http.ListenAndServe; reproduction probes still run"
+	m := tuiApp{root: root, width: 60, height: 20, page: 2, lastLogs: []string{message, "Scan: 3 confirmed, 0 suspected"}}
+	lines := tuiActivityLines(m.lastLogs, root, m.width-4)
+	joined := ""
+	for _, line := range lines {
+		joined += strings.TrimSpace(line.text) + " "
+	}
+	for _, want := range []string{"PACKAGE", "external dependencies", "reproduction probes still run", "SCAN COMPLETE"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %q in wrapped output %q", want, joined)
+		}
+	}
+	if m.lastLogs[0] != message {
+		t.Fatal("activity formatting changed stored output")
+	}
+	m.scroll = 1
+	m.key(tuiKey{name: "home"})
+	m.view(false)
+	if m.scroll != max(0, len(lines)-(m.height-5-9)) {
+		t.Fatal("home did not reach the first wrapped row")
+	}
+}
+
 // The TUI lists capsules from whatever checkout the user targeted. Replay and
 // compile must carry that package with --pkg, or the command resolves the
 // capsule against the TUI's own cwd and refuses it as "outside this checkout".

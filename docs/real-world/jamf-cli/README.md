@@ -48,15 +48,20 @@ flake found: TestCheckAPIMatchRefusesAPlatformCommandOnAnInstanceProfile
   run          : 3/3 failed
   Wilson 95%   : 43.9%–100.0%
   deterministic: yes
-  capsule      : gfh_e628d198b8b2
+  capsule      : fs_e628d198b8b2
   status       : confirmed
 ```
+
+This recording predates the project's rename: its capsule keeps the former
+`fs_` prefix and tool version `v0.2.1`, exactly as the release that produced it
+wrote them. The transcripts in this directory are the evidence and are not
+edited.
 
 Files in this directory:
 
 | File | What it is |
 |---|---|
-| [`capsules/gfh_e628d198b8b2.json`](capsules/gfh_e628d198b8b2.json) | the capsule; `repo.dirty` is `false`, base commit `977b704` |
+| [`capsules/fs_e628d198b8b2.json`](capsules/fs_e628d198b8b2.json) | the capsule; `repo.dirty` is `false`, base commit `977b704` |
 | [`repro.txt`](repro.txt) | the `repro --from-json` run that produced it (the checkout's absolute path is replaced by `<repo>`; nothing else is edited) |
 | [`shuffle-before.txt`](shuffle-before.txt) | seed sweep on pristine `977b704` |
 | [`shuffle-after.txt`](shuffle-after.txt) | the same sweep with the patch |

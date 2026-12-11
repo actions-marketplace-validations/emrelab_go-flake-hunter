@@ -117,18 +117,19 @@ func (e *Exec) Run(ctx context.Context, spec domain.RunSpec) (*domain.RunResult,
 	cmd.Dir = spec.Package
 	cmd.Env = append(os.Environ(), spec.Env...)
 
-	// The stream is buffered whole before parsing. Measured (M4, 120 tests ×
-	// 20 output lines ≈ 375 KB): 5.5 ms and 1.1 MB of allocations per parse,
-	// so a 50-package scan stays in tens of MB — streaming buys nothing yet.
-	// shortcut: one package whose -json log passes ~50 MB would sit in memory
-	// twice; feed the scanner an io.Reader then.
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
+	stream := new(eventCapture)
+	var stderr bytes.Buffer
+	cmd.Stdout = stream
 	cmd.Stderr = &stderr
 
 	start := time.Now()
 	runErr := cmd.Run()
 	elapsed := time.Since(start)
+
+	// The run owns its process group: the direct child's exit says nothing
+	// about what a test left running. Kill the group before returning, so a
+	// descendant cannot reach the next run. On a finished tree this is a no-op.
+	defer terminateRun(cmd)
 
 	// If the user cancelled, there is no result: reading an interrupted run as
 	// "build failure" or "passed" would report a result that does not exist.
@@ -153,7 +154,7 @@ func (e *Exec) Run(ctx context.Context, spec domain.RunSpec) (*domain.RunResult,
 
 	timedOut := runCtx.Err() == context.DeadlineExceeded
 
-	res, perr := parseEvents(stdout.Bytes(), spec, exitCode, elapsed, timedOut)
+	res, perr := stream.finish(spec, exitCode, elapsed, timedOut)
 	if perr != nil {
 		// Unparseable stream: surface the raw tail, never pretend success.
 		if errors.Is(perr, domain.ErrUsage) {

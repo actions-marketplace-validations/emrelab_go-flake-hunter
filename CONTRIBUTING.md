@@ -10,12 +10,12 @@ make all          # fmt + vet + test + build
 
 Go 1.26+ is required to build. There are no dependencies; the absence of a
 `go.sum` file is deliberate. CI runs the full race suite on Linux, macOS and
-Windows with Go 1.26 — the module floor and the toolchain the release is built
-with — and with Go 1.27, the newest release, on Linux. A separate floor job
-builds with 1.26 and then drives a Go 1.24 toolchain: that is what the tool does
-for its users, and `doctor`'s minimum is about the `go` in the target repo's
-`PATH`, not the one this module is built with. Native cancellation and console
-regressions run repeatedly without the Go test result cache.
+Windows with both supported Go versions (1.26 — the module floor and the
+toolchain the release is built with — and 1.27, the newest release). A separate
+floor job builds with 1.26 and then drives a Go 1.24 toolchain: that is what the
+tool does for its users, and `doctor`'s minimum is about the `go` in the target
+repo's `PATH`, not the one this module is built with. Native cancellation and
+console regressions run repeatedly without the Go test result cache.
 
 ## Golden rules
 

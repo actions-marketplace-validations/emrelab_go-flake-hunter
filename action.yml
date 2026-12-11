@@ -5,7 +5,7 @@
 # in a consumer's workflow must stay identical: a consumer searches the listing
 # and then writes the ref.
 name: go-flake-hunter
-description: Reproduces flaky Go tests, shrinks them to a 1-minimal polluter->victim witness and emits a permanent regression test
+description: Reproduces flaky Go tests, shrinks them to a minimal polluter->victim witness and emits a permanent regression test
 author: emrelab
 
 branding:
@@ -26,7 +26,7 @@ inputs:
     required: false
     default: 10m
   format:
-    description: Report format (text|markdown|json)
+    description: Report format (text|markdown|json|sarif); markdown is the job-summary shape
     required: false
     default: markdown
   fail-on-flake:
@@ -155,7 +155,16 @@ runs:
         FS_SARIF: ${{ inputs.upload-sarif }}
       run: |
         set -uo pipefail
-        report="$RUNNER_TEMP/go-flake-hunter-report.$FS_FORMAT"
+        # Each invocation writes into its own directory. The report and SARIF
+        # paths used to be fixed strings under $RUNNER_TEMP: two `uses:` of this
+        # action in one job — or a matrix sharing a runner — overwrote each
+        # other's files, so step A's summary and artifact could publish step B's
+        # findings. The path is published as an output for the later steps.
+        work=$(mktemp -d "$RUNNER_TEMP/gfh-run.XXXXXX") || { echo "could not create a report directory under $RUNNER_TEMP" >&2; exit 10; }
+        report="$work/report.$FS_FORMAT"
+        # Distinct from the report on purpose: with --format sarif the report
+        # name would be "report.sarif" and the two writers would collide.
+        sarif="$work/findings.sarif"
         store=$(mktemp -d "$RUNNER_TEMP/gfh-store.XXXXXX") || exit 10
         stage="$RUNNER_TEMP/capsules/${store##*/}"
         args=(hunt $FS_PATHS --capsule-dir "$store" --format "$FS_FORMAT" --budget "$FS_BUDGET" --timeout "$FS_TIMEOUT")
@@ -163,55 +172,80 @@ runs:
         # One hunt, two consumers: the report keeps its format, the SARIF
         # side file goes to code scanning. A second hunt would double the
         # budget for the same facts.
-        [ "$FS_SARIF" = "true" ] && args+=(--sarif "$RUNNER_TEMP/go-flake-hunter.sarif")
+        if [ "$FS_SARIF" = "true" ]; then
+          args+=(--sarif "$sarif")
+          echo "sarif=$sarif" >> "$GITHUB_OUTPUT"
+        fi
 
-        go-flake-hunter "${args[@]}" | tee "$report"
-        status=${PIPESTATUS[0]}
-        tee_status=${PIPESTATUS[1]:-0}
+        pipeline_status=(0 0)
+        go-flake-hunter "${args[@]}" | tee "$report" || pipeline_status=("${PIPESTATUS[@]}")
         # A report the step could not write is not a successful run: the
         # published report path would point at a file that is empty or missing.
-        if [ "$tee_status" -ne 0 ]; then
+        if [ "${pipeline_status[1]}" -ne 0 ]; then
           echo "could not write the report to $report" >&2
           exit 10
         fi
 
         # Count confirmed capsules only. Suspected and partial findings remain
         # in the artifact but cannot inflate the confirmed flake output.
-        case "$FS_FORMAT" in
-          json) count=$(grep -c '"status": "confirmed"' "$report" || true) ;;
-          *)    count=$(grep -Ec '^(### flake:|flake found:)' "$report" || true) ;;
-        esac
-        echo "flakes=${count:-0}" >> "$GITHUB_OUTPUT"
-        echo "report=$report" >> "$GITHUB_OUTPUT"
+        # Read the store, not the rendered report: the report is text, markdown,
+        # JSON or SARIF depending on --format, and the text pattern matched
+        # nothing in a SARIF document, so a confirmed flake reported flakes=0.
+        # No arrays below: bash 3.2 treats an empty one as unset under `set -u`,
+        # and a clean scan has no capsules at all.
         shopt -s nullglob
-        capsules=("$store"/gfh_*.json)
-        if [ "${#capsules[@]}" -gt 0 ]; then
-          mkdir -p "$stage" && cp "${capsules[@]}" "$stage/" || exit 10
+        count=0
+        known=0
+        total=0
+        for f in "$store"/gfh_*.json; do
+          total=$((total + 1))
+          # Explain validates and re-encodes the whole capsule before we read
+          # its top-level status, without requiring another JSON runtime.
+          capsule=$(go-flake-hunter explain --format json "$f" 2>/dev/null) || continue
+          case "$(printf '%s\n' "$capsule" | sed -n 's/^  "status": "\([a-z]*\)".*/\1/p' | head -n 1)" in
+            confirmed)                       count=$((count + 1)); known=$((known + 1)) ;;
+            suspected|partial|probabilistic) known=$((known + 1)) ;;
+          esac
+        done
+        # A capsule this step cannot read must not pass as "no flakes" — but the
+        # report and the capsules the run did produce are facts either way, so
+        # they are published before the count can fail the step.
+        echo "report=$report" >> "$GITHUB_OUTPUT"
+        if [ "$total" -gt 0 ]; then
+          mkdir -p "$stage" && cp "$store"/gfh_*.json "$stage/" || exit 10
           echo "capsules=$stage" >> "$GITHUB_OUTPUT"
         fi
+        if [ "$known" -ne "$total" ]; then
+          echo "could not read the status of $((total - known)) capsule(s) in $store" >&2
+          exit 10
+        fi
+        echo "flakes=$count" >> "$GITHUB_OUTPUT"
 
         # Exit code contract: 0 clean, 1 flake (gate), 3 not found in repro,
         # 4 budget, 5 unsupported, 6 build. hunt returns 0 when clean.
-        exit "$status"
+        exit "${pipeline_status[0]}"
 
     - name: add report to job summary
-      if: always()
+      # SARIF is a document for code scanning, not prose: pasting it into the
+      # step summary shows raw JSON. Use upload-sarif for that format.
+      # The path comes from the hunt step's output, so a second invocation in
+      # the same job cannot have its report summarised here.
+      if: always() && inputs.format != 'sarif'
       shell: bash
       env:
-        FS_FORMAT: ${{ inputs.format }}
+        FS_REPORT: ${{ steps.hunt.outputs.report }}
       run: |
-        report="$RUNNER_TEMP/go-flake-hunter-report.$FS_FORMAT"
-        if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+        if [ -n "${FS_REPORT:-}" ] && [ -f "$FS_REPORT" ]; then cat "$FS_REPORT" >> "$GITHUB_STEP_SUMMARY"; fi
 
     # Opt-in code scanning. SARIF findings ANNOTATE — they never redden the
     # job by themselves; the gate stays the explicit fail-on-flake input.
     # The calling workflow must grant security-events: write; upload-sarif
     # fails loudly without it.
     - name: upload SARIF
-      if: always() && inputs.upload-sarif == 'true'
+      if: always() && inputs.upload-sarif == 'true' && steps.hunt.outputs.sarif != ''
       uses: github/codeql-action/upload-sarif@v4
       with:
-        sarif_file: ${{ runner.temp }}/go-flake-hunter.sarif
+        sarif_file: ${{ steps.hunt.outputs.sarif }}
         category: go-flake-hunter
 
     - name: save capsules

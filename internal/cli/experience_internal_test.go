@@ -234,6 +234,11 @@ func TestDoctorHidesSentinelSuffix(t *testing.T) {
 	if strings.Contains(out.String(), "usage error") {
 		t.Fatalf("sentinel suffix reached the user: %s", out.String())
 	}
+	// The common cause is a directory whose tests live in subpackages, so the
+	// check must name the fix rather than leave the user with a dead end.
+	if !strings.Contains(out.String(), `try "./..." to include subdirectories`) {
+		t.Fatalf("no actionable hint: %s", out.String())
+	}
 }
 
 func TestDoctorMissingGoAndCancellation(t *testing.T) {

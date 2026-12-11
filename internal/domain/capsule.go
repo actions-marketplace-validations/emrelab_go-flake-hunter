@@ -77,6 +77,9 @@ type Target struct {
 	Package string `json:"package"`
 	// RelDir is the directory as the user typed it, so the reported
 	// reproduce command is runnable from where they invoked go-flake-hunter.
+	// A relative value always uses forward slashes, so a capsule recorded on
+	// Windows replays on Linux and macOS; an absolute value keeps the
+	// separators its own OS spells it with.
 	RelDir string `json:"relDir,omitempty"`
 	Victim string `json:"victim"`
 	// VictimFile is the base name of the file declaring the victim test

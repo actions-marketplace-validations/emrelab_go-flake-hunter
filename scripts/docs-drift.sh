@@ -8,11 +8,17 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 README=${README:-README.md}
+REFERENCE=${REFERENCE:-docs/REFERENCE.md}
 fail=0
 err() { echo "docs-drift: $*" >&2; fail=1; }
 
 # 1. Claims that a release does not exist.
-if grep -rn "cut yet\|has been cut\|not been published" --include='*.md' . \
+#
+# Whole English phrases, not fragments. The old pattern searched for "cut yet"
+# and matched the middle of the Turkish word "mevcut" ("mevcut yetenek"), so a
+# roadmap that never mentioned releases failed the gate. A false positive here
+# blocks CI on prose, which is the same trust loss as a missed claim.
+if grep -rniE 'no release (has been|was|is) (cut|published)|(has|have) not been (cut|published)|not been published yet' --include='*.md' . \
    | grep -v CHANGELOG.md | grep -v 'docs-drift'; then
   err "a doc still claims no release exists"
 fi
@@ -51,15 +57,27 @@ latest=$(git tag --list 'v[0-9]*' --sort=-version:refname | head -1)
 if [ -z "$latest" ]; then
   err "no v* tag in this clone, so no install line can be checked"
 else
+  # A release branch legitimately pins the tag it is preparing, before that tag
+  # exists: a PR cannot carry its own tag. The tree declares that version in the
+  # newest released CHANGELOG heading, so a pin may name either it or the latest
+  # tag. Anything else is still a stale pin, and once the tag exists `pending`
+  # is empty again, which restores the strict check.
+  declared=$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' CHANGELOG.md | head -1)
+  pending=""
+  if [ -n "$declared" ] && ! git rev-parse -q --verify "refs/tags/v$declared" >/dev/null; then
+    pending="v$declared"
+  fi
   for pinned in $(grep -rhoE "go (run|install) $module/cmd/$base@[A-Za-z0-9._-]+" \
                     --include='*.go' --include='*.md' . | sed 's/.*@//' | sort -u); do
     # @latest cannot go stale; a pinned tag can, and did.
     [ "$pinned" = "latest" ] && continue
-    [ "$pinned" = "$latest" ] \
+    [ "$pinned" = "$latest" ] || [ "$pinned" = "$pending" ] \
       || err "an install line pins @$pinned but the latest tag is $latest"
   done
-  grep -qF "\`$latest\` is the current release" docs/ARCHITECTURE.md \
-    || err "docs/ARCHITECTURE.md does not name $latest as the current release"
+  if ! grep -qF "\`$latest\` is the current release" docs/ARCHITECTURE.md &&
+     { [ -z "$pending" ] || ! grep -qF "\`$pending\` is the current release" docs/ARCHITECTURE.md; }; then
+    err "docs/ARCHITECTURE.md names neither $latest nor ${pending:-a prepared release} as the current release"
+  fi
 fi
 
 # 3. The action example must pin a tag that actually resolves.
@@ -71,7 +89,7 @@ if [ -z "$ref" ]; then
   err "no 'uses: emrelab/go-flake-hunter@<ref>' example found in $README"
 elif [ "$ref" = "main" ] || [ "$ref" = "master" ]; then
   err "the action example pins the mutable branch '$ref'"
-elif ! git rev-parse -q --verify "refs/tags/$ref" >/dev/null; then
+elif ! git rev-parse -q --verify "refs/tags/$ref" >/dev/null && [ "$ref" != "${pending:-}" ]; then
   err "the action example pins '$ref', which is not a tag in this clone"
 fi
 
@@ -93,7 +111,7 @@ awk '
   /^Real output/ { seen = 1; next }
   seen && /^```/ { if (inb) exit; inb = 1; next }
   inb { print }
-' "$README" > "$tmp/doc"
+' "$REFERENCE" > "$tmp/doc"
 
 if [ ! -s "$tmp/actual" ] || [ ! -s "$tmp/doc" ]; then
   err "could not extract the sample output (doc block or fixture run empty)"
@@ -107,7 +125,7 @@ else
       -e '/^$/d'
   }
   if ! diff -u <(norm "$tmp/doc") <(norm "$tmp/actual") > "$tmp/diff"; then
-    err "the README sample output differs from the binary's"
+    err "the reference sample output differs from the binary's"
     sed -n '1,40p' "$tmp/diff" >&2
   fi
 fi
@@ -144,16 +162,16 @@ for pin in $doc_pins; do
     || err "docs pin $pin but this repo runs $action@$want"
 done
 
-# 7. The banner's test count is a claim about the suite, and it drifted: it
-#    read "257 tests" long after there were 209, because nobody re-counts a
-#    number by hand. Count what the toolchain sees instead.
+# 7. If the README claims a test count, it must match the suite. The concise
+#    README no longer has to carry a platform-specific count.
 listout="$tmp/tests.list"
 if ! go test -list '.*' ./... > "$listout" 2> "$tmp/tests.err"; then
   err "go test -list failed, so the README's test count cannot be verified"
 else
   ntest=$(grep -cE '^Test' "$listout")
   nfuzz=$(grep -cE '^Fuzz' "$listout")
-  if ! grep -qE "^${ntest} tests \+ ${nfuzz} fuzz targets" README.md; then
+  if grep -qE '^[0-9]+ tests \+ [0-9]+ fuzz targets' "$README" &&
+     ! grep -qE "^${ntest} tests \+ ${nfuzz} fuzz targets" "$README"; then
     err "README must say '${ntest} tests + ${nfuzz} fuzz targets' (from go test -list)"
   fi
 fi
@@ -164,7 +182,7 @@ for pkg in internal/*/; do
 done
 for code in $(awk '/^[[:space:]]*Exit[A-Za-z]+[[:space:]]*=/ {print $3}' internal/domain/errors.go); do
   cell=$(printf '| `%s` |' "$code")
-  grep -Fq "$cell" README.md || err "README is missing exit $code"
+  grep -Fq "$cell" "$REFERENCE" || err "$REFERENCE is missing exit $code"
   grep -Fq "$cell" docs/ARCHITECTURE.md || err "architecture is missing exit $code"
 done
 series=$(git tag --list 'v[0-9]*' --sort=-version:refname | sed -n '1s/^v\([0-9]*\.[0-9]*\)\..*/\1.x/p')
